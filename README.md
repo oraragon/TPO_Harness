@@ -31,6 +31,8 @@ A Claude Code plugin that lets AI agents take work from an idea to a pull reques
 
 ## Install
 
+You do not need to clone this repository: Claude Code downloads the plugin itself.
+
 Run both commands **from the project that will use the harness**:
 
 ```
@@ -38,10 +40,78 @@ claude plugin marketplace add oraragon/TPO_Harness --scope local
 claude plugin install harness@tpo-harness --scope local
 ```
 
-Then **start a new session**: hooks load only when a session starts. Check that `/harness:init` appears in the slash-command list.
+Then **start a new session**: hooks load only when a session starts. Check that `/harness:init` appears in the slash-command list, and run it.
 
-- To work from a local clone instead, give its path in place of `oraragon/TPO_Harness`. The project then runs whatever is checked out in that folder, including uncommitted changes.
-- The marketplace name `tpo-harness` is registered once per machine. Adding it from a second source repoints every project that already uses it.
+The first command tells Claude Code where to find the plugin (a "marketplace", here named `tpo-harness`). The second installs it.
+
+### Choose a scope
+
+The scope decides where the harness is turned on. The commands above use `local`.
+
+| Scope | Turned on for | Saved in | Choose it when |
+|---|---|---|---|
+| `local` | You, in this project | `.claude/settings.local.json` (not committed) | You are trying it out |
+| `project` | Everyone who works on this project | `.claude/settings.json` (committed) | Your team uses it |
+| `user` | You, in every project on this machine | `~/.claude/settings.json` | You use it in most of your projects |
+
+To use another scope, replace `local` in both commands.
+
+- In a project without `.harness/config.yaml`, the guard and the run log do nothing, so `user` scope does not restrict your other projects. The `/harness:…` commands still appear in them.
+- With `project` scope, commit `.claude/settings.json`. **Each teammate still has to install the plugin once**, with `claude plugin install harness@tpo-harness --scope project`. Until then they have no guard.
+
+### Other ways to install
+
+**One command** (Claude Code 2.1.292 or later). It registers the marketplace for your whole machine, whatever the scope:
+
+```
+claude plugin install harness --marketplace oraragon/TPO_Harness --scope local
+```
+
+**From inside a session.** It asks you which scope to use:
+
+```
+/plugin marketplace add oraragon/TPO_Harness
+/plugin install harness@tpo-harness
+```
+
+**VS Code.** Type `/plugins`, add `oraragon/TPO_Harness` on the **Marketplaces** tab, then install `harness` on the **Plugins** tab.
+
+**From a local clone**, if you want to change the harness. Give the clone's path in place of `oraragon/TPO_Harness`:
+
+```
+claude plugin marketplace add /path/to/TPO_Harness --scope local
+claude plugin install harness@tpo-harness --scope local
+```
+
+The project then runs whatever is checked out in that folder, including uncommitted changes.
+
+The name `tpo-harness` is registered once per machine. Adding it from a second source (GitHub and a local clone, say) repoints every project that already uses it.
+
+### Update
+
+You do not get new versions automatically. To update, run this in the project, with the scope you installed with:
+
+```
+claude plugin marketplace update tpo-harness
+claude plugin update harness@tpo-harness --scope local
+```
+
+Then start a new session, and run `/harness:init` again: an update does not change the files it wrote in your project, and it reports what has drifted.
+
+To update automatically, type `/plugin`, open the **Marketplaces** tab, select `tpo-harness` and turn auto-update on.
+
+### Uninstall
+
+```
+claude plugin uninstall harness@tpo-harness --scope local
+```
+
+The files `/harness:init` wrote stay in your project; delete them if you no longer want them.
+
+### Phone and cloud sessions
+
+- **From your phone:** type `/remote-control` in a session on your computer, then open it in the Claude app. The session still runs on your computer, so the harness is there.
+- **Cloud sessions** (claude.ai/code) are **not supported**. Plugins installed on your computer are not available in them, and Claude Code's documentation says they block the `gh issue` and `gh pr` commands the harness relies on.
 
 ## Quick start
 
@@ -264,6 +334,8 @@ python3 evals/guard/run.py                    # the guard cases alone, as a tabl
 python3 evals/workflow/run.py                 # the workflow scenarios alone, as a table
 claude plugin validate .
 ```
+
+To release a change, raise `version` in `.claude-plugin/plugin.json`. Users who installed from GitHub do not receive new commits while the version stays the same.
 
 ## Roadmap
 
