@@ -1,0 +1,25 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(.env)",
+      "Read(.env.*)",
+      "Read(*.env)",
+      "Read(!.env.example)",
+      "Edit(.env)",
+      "Edit(.env.*)",
+      "Edit(*.env)",
+      "Edit(!.env.example)",
+      "Bash(git push --force *)",
+      "Bash(git push -f *)",
+      "Bash(git push * main)",
+      "Bash(git push * master)",
+      "Bash(gh pr merge *)",
+      "Bash(rm -rf *)",
+      "Bash(sudo *)",
+      "Bash(vercel *)"
+    ],
+    "ask": [
+      "Bash(git push *)"
+    ]
+  }
+}

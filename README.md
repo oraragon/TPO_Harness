@@ -1,0 +1,282 @@
+# TPO Harness
+
+A Claude Code plugin that lets AI agents take work from an idea to a pull request, with checks they cannot skip. You install it in a project, talk to Claude there, and review and merge what it produces.
+
+- **You decide** what gets built, approve every plan, and merge every pull request.
+- **Agents do** the writing, testing and reviewing, each task in its own git worktree.
+- **"Done" is proven**, not claimed: your project's tests must pass and an independent read-only reviewer must find no blockers.
+
+> **Status:** early (v0.1), in pilot use on two private projects. Expect changes.
+
+## Contents
+
+- [Requirements](#requirements)
+- [Install](#install)
+- [Quick start](#quick-start)
+- [Skills](#skills)
+- [Issues and labels](#issues-and-labels)
+- [Project configuration](#project-configuration)
+- [Safety](#safety)
+- [Working on the harness](#working-on-the-harness)
+
+## Requirements
+
+| You need | Why |
+|---|---|
+| Claude Code | The harness is a plugin for it |
+| A project on GitHub with **Issues enabled** | PRDs and bugs are issues; every change is a pull request |
+| `gh` installed, logged in, with **write** access to the repository | The skills read issues and open pull requests with it |
+| `git` and Python 3.9+ | Worktrees, and the harness scripts (no packages to install) |
+| A test command in the project | The one required gate. `/harness:init --scaffold` can create it |
+
+## Install
+
+Run both commands **from the project that will use the harness**:
+
+```
+claude plugin marketplace add oraragon/TPO_Harness --scope local
+claude plugin install harness@tpo-harness --scope local
+```
+
+Then **start a new session**: hooks load only when a session starts. Check that `/harness:init` appears in the slash-command list.
+
+- To work from a local clone instead, give its path in place of `oraragon/TPO_Harness`. The project then runs whatever is checked out in that folder, including uncommitted changes.
+- The marketplace name `tpo-harness` is registered once per machine. Adding it from a second source repoints every project that already uses it.
+
+## Quick start
+
+In a session opened in your project:
+
+```
+/harness:init                       # once: checks the project and writes its config
+                                    # commit and merge those files before going on
+/harness:prd let users export their data as CSV
+                                    # answer the questions, approve; creates issue #12
+/harness:feature 12                 # approve the plan; opens a pull request
+                                    # you review and merge it on GitHub
+/harness:cleanup                    # removes the finished worktree
+```
+
+For a bug: open an issue, label it `harness:bug`, and run `/harness:fix 15`.
+
+## Skills
+
+Only you can start a skill, and no skill ever merges. In the parameters, `<…>` is required and `[…]` is optional.
+
+| Skill | Parameters | Result |
+|---|---|---|
+| [`/harness:init`](#harnessinit) | `[--scaffold] [notes]` | Project configured |
+| [`/harness:prd`](#harnessprd) | `<idea \| idea issue number>` | A PRD, as a GitHub issue |
+| [`/harness:plan`](#harnessplan) | `<feature issue number \| task>` | A plan, as an issue comment or a file |
+| [`/harness:feature`](#harnessfeature) | `<feature issue number \| task \| plan file>` | A pull request |
+| [`/harness:fix`](#harnessfix) | `[bug issue numbers \| description]` | A pull request |
+| [`/harness:review`](#harnessreview) | `[PR number or URL] [--gates] [--all]` | A review report, and issues if you want them |
+| [`/harness:cleanup`](#harnesscleanup) | `[worktree names]` | Finished worktrees removed |
+
+```
+init (once) → prd → plan (optional) → feature → you merge → cleanup
+                              bugs:   fix     → you merge → cleanup
+```
+
+### `/harness:init`
+
+Checks that a project is ready and proposes its configuration. It reads only, until you approve.
+
+| Parameter | Meaning |
+|---|---|
+| none | Check, report and propose the config files. On an already configured project, report what has drifted |
+| `--scaffold` | Also create what is missing (Makefile, test setup, fakes for external services), prove each gate can fail, and open a pull request |
+| free text | Notes about the project |
+
+It stops if there is no GitHub remote, no active `gh` account, no write access, or Issues are disabled. It also offers to create the [labels](#issues-and-labels).
+
+`--scaffold` never creates a check that always passes, never changes production code and never writes a `.env` file.
+
+```
+/harness:init
+/harness:init --scaffold this is a Flask API with no tests yet
+```
+
+### `/harness:prd`
+
+Turns an idea into a one-page PRD with numbered acceptance criteria (`AC1`, `AC2`, …). It asks you one question at a time, and creates an issue labelled `harness:feature` once you approve.
+
+| Parameter | Meaning |
+|---|---|
+| free text | The idea or problem |
+| issue number | An issue labelled `harness:idea` |
+
+```
+/harness:prd let users export their data as CSV
+/harness:prd 8
+```
+
+### `/harness:plan`
+
+Writes an implementation plan without touching code. Optional: `/harness:feature` plans by itself. Use it when you want to discuss the approach first.
+
+| Parameter | Meaning |
+|---|---|
+| issue number | An issue labelled `harness:feature`. The approved plan is posted on it as a comment |
+| free text | A task with no issue. The plan is saved to `.claude/worktrees/<name>.plan.md` |
+| file path | An older `.prd.md` file, written before PRDs became issues |
+
+```
+/harness:plan 12
+/harness:plan move the settings page to tabs
+```
+
+### `/harness:feature`
+
+Builds a feature: plan, your approval, implementation with tests, independent review, the project's gates, pull request. It asks again before pushing.
+
+| Parameter | Meaning |
+|---|---|
+| issue number | An issue labelled `harness:feature`. Uses its plan comment if there is one |
+| free text | A task with no issue |
+| file path | A `.plan.md` file from `/harness:plan` (or an older `.prd.md` file) |
+
+When the issue has acceptance criteria, the pull request reports each one as met, not met or waiting for a manual check, and the PRD is saved to `docs/prd/`.
+
+```
+/harness:feature 12
+/harness:feature add a dark mode toggle
+```
+
+### `/harness:fix`
+
+Fixes bugs test first: a test must fail because of the bug, then pass after the fix. Up to 5 bugs per run, one commit each, one pull request.
+
+| Parameter | Meaning |
+|---|---|
+| issue numbers | Issues labelled `harness:bug` |
+| free text | One bug, described |
+| none | Lists the open `harness:bug` issues and asks which to fix |
+
+```
+/harness:fix 15 18
+/harness:fix the total is wrong when the cart is empty
+/harness:fix
+```
+
+### `/harness:review`
+
+Reviews code with the independent reviewer and the project's own reviewers. It changes nothing, and posts to GitHub only if you ask.
+
+| Parameter | Meaning |
+|---|---|
+| PR number or URL | Review that pull request |
+| none | Review the current branch. If there is nothing to review (you are on the base branch), audit the whole project |
+| `--all` | Audit the whole project |
+| `--gates` | Also run the project's gates (an audit always does) |
+
+An **audit** runs every reviewer you have, plus all gates, on the whole codebase, then offers an issue for each finding. It uses more time and tokens than reviewing one change.
+
+```
+/harness:review 21 --gates
+/harness:review --all
+```
+
+### `/harness:cleanup`
+
+Lists finished worktrees and their local branches, asks, and removes only what you approve. It never touches remote branches.
+
+```
+/harness:cleanup
+/harness:cleanup 12-csv-export
+```
+
+## Issues and labels
+
+At the end of `/harness:feature`, `/harness:fix` and `/harness:review`, whatever was found and not fixed (open review findings, unrelated problems, unmet acceptance criteria) is offered as new issues, each with the right label. Nothing is created without your yes.
+
+
+A label says what each issue is, and each skill reads only its own. A script (`scripts/issues.py`) does the check and refuses the wrong kind, naming the right skill.
+
+| Label | Who adds it | Read by |
+|---|---|---|
+| `harness:idea` | you | `/harness:prd` |
+| `harness:feature` | `/harness:prd` after your approval, or you | `/harness:plan`, `/harness:feature` |
+| `harness:bug` | you | `/harness:fix` |
+| `agent-ready` | **only you** | Nothing yet; reserved for unattended runs |
+
+- An issue needs exactly one of the three `harness:` labels.
+- The guard refuses to let an agent add `agent-ready`. The label stops counting if the issue's title or text changes after you add it.
+- Plan comments are read only from people with write access.
+- `/harness:init` creates the labels.
+
+## Project configuration
+
+`/harness:init` writes these into your project; commit them.
+
+| File | Purpose |
+|---|---|
+| `.harness/config.yaml` | Gates, reviewers, limits, branches. **Its presence turns the harness on** ([template](templates/harness.config.yaml)) |
+| `.claude/settings.json` | Permission rules, which a plugin cannot ship ([template](templates/settings.json)) |
+| `CLAUDE.md` section | Tells Claude how to work with the harness ([template](templates/CLAUDE.md)) |
+| `.gitignore` line | `.claude/worktrees/` |
+
+The settings you are most likely to change:
+
+| Key | Meaning |
+|---|---|
+| `gates.test` | Required. Must exit 0 |
+| `gates.lint`, `gates.build`, `gates.typecheck` | Optional. Leave out what you do not have; it is reported as "not configured" |
+| `run` | Optional. A command to try the result; printed in reports, never run |
+| `reviewers.project` | Your own reviewer agents, run when matching files change |
+| `limits.max_review_iterations`, `limits.max_minutes` | When a skill gives up |
+| `git.protected_branches` | Branches agents can never commit or push to |
+| `guard.deny_paths` | Folders agents can never read or write |
+
+## Safety
+
+A guard hook (`scripts/guard.py`) checks every command and file access in configured projects. It refuses, among other things:
+
+- merging or approving pull requests;
+- force pushes, and commits, merges or pushes on protected branches;
+- `rm -rf`, deploy and publish commands, destructive database commands;
+- reading `.env` files or anything in `deny_paths`;
+- pushing or opening a pull request before every gate has passed on the latest changes.
+
+**Know its limits.** It is a local safety net against mistakes, not a security boundary: it cannot see what a script does once run, and it does not apply to sessions without the plugin. For a real merge gate, turn on branch protection on GitHub. The harness also cannot limit spending; set that limit in your Anthropic account. To report a way around the guard, see [SECURITY.md](SECURITY.md).
+
+Each run keeps a log of its gate runs, commits, pushes and refusals in `.claude/worktrees/<name>.run.jsonl`.
+
+## Working on the harness
+
+Open this repository only to change the harness itself.
+
+| Path | Content |
+|---|---|
+| `skills/` | The seven skills |
+| `agents/` | `implementer` and `reviewer` |
+| `hooks/` | Wires the guard and the run log |
+| `scripts/` | `guard.py`, `runlog.py`, `issues.py` |
+| `templates/` | Files copied into projects |
+| `references/` | Instructions shared by several skills |
+| `tests/` | Tests of the three scripts |
+| [`evals/`](evals/README.md) | Regression cases without a model: guard cases from real runs, and the scripts wired together |
+| [`docs/DESIGN.md`](docs/DESIGN.md) | Design decisions, backlog, known limitations, roadmap |
+
+```
+python3 -m unittest discover -s tests/guard   # tests, including the guard cases of evals/
+python3 evals/guard/run.py                    # the guard cases alone, as a table
+python3 evals/workflow/run.py                 # the workflow scenarios alone, as a table
+claude plugin validate .
+```
+
+## Roadmap
+
+| Phase | Content | State |
+|---|---|---|
+| 0 | Plugin, templates, first pilot | Done |
+| 1 | `/feature`, safety hooks, worktrees, pull requests | Done |
+| 2 | Second project, PRD with acceptance criteria | Done |
+| 2.5 | GitHub issues and labels, `init --scaffold` | Done |
+| 3 | More stacks, GitHub Action trigger, sandbox, evals | Evals: layers 1 and 2 written (no model); layer 3 not started |
+| 4 | Design, security and DevOps agents | Not started |
+| 5 | Orchestrator that works through a backlog ([proposal](docs/DESIGN.md#9a-proposal-autonomous-orchestrator-not-decided)) | Not decided |
+
+## License
+
+Released under the [MIT License](LICENSE).

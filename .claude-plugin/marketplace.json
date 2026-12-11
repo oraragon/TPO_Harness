@@ -1,0 +1,14 @@
+{
+  "name": "tpo-harness",
+  "description": "Marketplace for the TPO multi-agent development harness",
+  "owner": {
+    "name": "Oliver Aragón"
+  },
+  "plugins": [
+    {
+      "name": "harness",
+      "source": "./",
+      "description": "Multi-agent development harness: agents, workflow skills and safety hooks."
+    }
+  ]
+}

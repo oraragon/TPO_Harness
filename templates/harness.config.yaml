@@ -1,0 +1,66 @@
+# .harness/config.yaml: per-project harness settings. Commit it in the project repo.
+#
+# Its presence turns the harness guard on for the project (without it the
+# plugin's hooks do nothing). Skills read the rest at run time. Keep it small:
+# anything about the project's code or conventions belongs in CLAUDE.md.
+version: 1
+
+project:
+  name: my-project
+  language: en                 # language for commits, PR text and docs
+
+# Commands the workflow runs from the repo root. All must exit 0 for "done".
+# They are the project contract (see DESIGN.md section 4a). Only `test` is
+# required; delete a line you do not have rather than faking it. The skills
+# report an absent gate as "not configured", and the guard requires exactly
+# the gates listed here.
+gates:
+  test: make test
+  lint: make lint
+  build: make build
+  # typecheck: make typecheck  # optional; add when the project has one
+
+# Optional. How a person sees a change running on their machine. Run from the
+# repo root or from any worktree. The skills only print it in their report; they
+# never start it. Leave it out if the project has no such command.
+# run: make run
+
+# Review after implementation. `independent` is the harness' read-only reviewer.
+# `project` lists extra agents from the project's .claude/agents/; each runs
+# when the diff touches any of its paths (glob patterns, repo-relative).
+reviewers:
+  independent: reviewer
+  # Severity labels that count as blocking, matched case-insensitively against
+  # what reviewers write. Add the labels your project reviewers use, in their
+  # language (for example Spanish: Bloqueante, Crítico, Alto).
+  blocking_severities: [Blocker, High]
+  project: []
+  # project:
+  #   - agent: security-reviewer
+  #     paths: ["backend/**"]
+
+# Enforced by the workflow skills, not by Claude Code. There is no spend limit:
+# Claude Code cannot enforce one (see DESIGN.md section 8).
+limits:
+  max_review_iterations: 3     # implement -> review -> fix loops before stopping
+  max_minutes: 45              # wall-clock budget per task, checked between steps
+
+git:
+  base_branch: main            # branch PRs target
+  branch_prefix: harness/      # agent branches: harness/<short-slug>
+  # Read by the guard. One-line flow list, exactly this form. Pushes, commits
+  # and merges on these branches are denied.
+  protected_branches: [main, master]
+  author_name: "Your Name (agent)"
+  author_email: "you@example.com"
+
+guard:
+  # Directories agents must never touch: Bash commands, Read, Edit, Write, Grep
+  # and Glob are denied when they point inside (case-insensitive, whole path
+  # components). One-line flow list, exactly this form. Example: [private-data]
+  deny_paths: []
+  # Before `git push` and `gh pr create` from a harness worktree, the guard checks
+  # the run log (.claude/worktrees/<slug>.run.jsonl, written by the plugin's hook)
+  # for a passing run of every gate in `gates:` after the last change to the
+  # branch's files. On by default; false switches the check off.
+  # require_gates: true

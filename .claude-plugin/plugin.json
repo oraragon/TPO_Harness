@@ -1,0 +1,10 @@
+{
+  "name": "harness",
+  "version": "0.1.0",
+  "description": "Reusable development harness: workflow skills from PRD to pull request, implementer and independent reviewer agents, and safety hooks.",
+  "author": {
+    "name": "Oliver Aragón"
+  },
+  "license": "MIT",
+  "keywords": ["agents", "workflow", "review", "safety"]
+}

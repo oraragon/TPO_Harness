@@ -1,0 +1,326 @@
+#!/usr/bin/env python3
+"""Layer 2 evals: the harness as Claude Code and the skills use it, end to end, without a model.
+
+    python3 evals/workflow/run.py            # table of every scenario, exit 1 if any fails
+    python3 evals/workflow/run.py -q         # only the failures
+
+Each scenario starts the real scripts as separate processes, the way the hooks and the skills
+call them (stdin payloads, command line, exit codes), in a throwaway git project. `gh` is a
+fake executable that prints a recorded answer, so nothing touches GitHub or the network.
+What the unit tests in tests/guard check function by function, these check wired together:
+hooks.json -> script -> decision, issues.py as a command, and the skills' own instructions.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+SCRIPTS = os.path.join(ROOT, "scripts")
+SCENARIOS = []
+
+
+def scenario(fn):
+    SCENARIOS.append(fn)
+    return fn
+
+
+def check(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
+# --------------------------------------------------------------------------
+# Helpers
+# --------------------------------------------------------------------------
+def git(cwd, *args):
+    subprocess.run(["git", "-C", cwd] + list(args), check=True, capture_output=True,
+                   env=dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
+                            GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t"))
+
+
+def script(name, stdin=None, args=(), env=None):
+    base = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_PROJECT_DIR", "HARNESS_GUARD_FORCE")}
+    base.update(env or {})
+    return subprocess.run([sys.executable, os.path.join(SCRIPTS, name)] + list(args), input=stdin,
+                          capture_output=True, text=True, env=base, timeout=60)
+
+
+CONFIG = """version: 1
+project:
+  name: demo
+  language: en
+gates:
+  test: make test
+limits:
+  max_minutes: 45
+git:
+  base_branch: main
+  protected_branches: [main]
+guard:
+  deny_paths: []
+"""
+GATE_CALL = 'out=$(make test 2>&1); code=$?; echo "$out" | tail -n 15; echo "exit $code"'
+
+
+class Project:
+    """A temp project with the harness config, a base commit, origin/main and a worktree `foo`."""
+
+    def __init__(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = os.path.realpath(self.tmp.name)
+        git(self.root, "init", "-q", "-b", "main")
+        os.makedirs(os.path.join(self.root, ".harness"))
+        with open(os.path.join(self.root, ".harness", "config.yaml"), "w") as fh:
+            fh.write(CONFIG)
+        with open(os.path.join(self.root, "a.txt"), "w") as fh:
+            fh.write("a\n")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "base")
+        git(self.root, "update-ref", "refs/remotes/origin/main", "HEAD")
+        self.wt = os.path.join(self.root, ".claude", "worktrees", "foo")
+        git(self.root, "worktree", "add", "-q", self.wt, "-b", "feat/foo")
+        with open(os.path.join(self.wt, "b.txt"), "w") as fh:
+            fh.write("b\n")
+        git(self.wt, "add", "b.txt")
+        git(self.wt, "commit", "-q", "-m", "change")
+
+    def close(self):
+        self.tmp.cleanup()
+
+    def guard(self, command, cwd=None):
+        """Run guard.py as the PreToolUse hook; return the decision it printed ('' = allowed)."""
+        payload = json.dumps({"tool_name": "Bash", "cwd": cwd or self.wt, "tool_input": {"command": command}})
+        done = script("guard.py", payload, env={"CLAUDE_PROJECT_DIR": self.root})
+        check(done.returncode == 0, "guard.py exited %d: %s" % (done.returncode, done.stderr))
+        if not done.stdout.strip():
+            return "", ""
+        out = json.loads(done.stdout)["hookSpecificOutput"]
+        return out["permissionDecision"], out["permissionDecisionReason"]
+
+    def gate_ran(self, exit_code):
+        """Report a gate run to runlog.py as the PostToolUse hook does."""
+        payload = json.dumps({"hook_event_name": "PostToolUse", "tool_name": "Bash", "cwd": self.wt,
+                              "tool_input": {"command": GATE_CALL},
+                              "tool_response": {"stdout": "out\nexit %d\n" % exit_code, "stderr": ""}})
+        done = script("runlog.py", payload, env={"CLAUDE_PROJECT_DIR": self.root})
+        check(done.returncode == 0, "runlog.py must never fail a session")
+
+
+def with_project(fn):
+    def wrapper():
+        project = Project()
+        try:
+            fn(project)
+        finally:
+            project.close()
+    wrapper.__name__, wrapper.__doc__ = fn.__name__, fn.__doc__
+    return wrapper
+
+
+# A fake `gh`: prints the file named by FAKE_GH_JSON, or fails with FAKE_GH_EXIT.
+FAKE_GH = """#!/bin/sh
+if [ -n "$FAKE_GH_EXIT" ]; then echo "fake gh failure" >&2; exit "$FAKE_GH_EXIT"; fi
+cat "$FAKE_GH_JSON"
+"""
+T1, T2 = "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"
+
+
+def issue_json(labels, edited=None, events=()):
+    issue = {"number": 7, "title": "A title", "body": "THE ISSUE BODY", "state": "OPEN", "url": "u",
+             "lastEditedAt": edited, "labels": {"nodes": [{"name": n} for n in labels]},
+             "comments": {"nodes": []}, "timelineItems": {"nodes": list(events)}}
+    return json.dumps({"data": {"repository": {"issue": issue}}})
+
+
+def issues_cli(answer, *args, gh_exit=None):
+    """Run `issues.py` as a command with the fake gh first on PATH."""
+    with tempfile.TemporaryDirectory() as d:
+        gh = os.path.join(d, "gh")
+        with open(gh, "w") as fh:
+            fh.write(FAKE_GH)
+        os.chmod(gh, 0o755)
+        recorded = os.path.join(d, "answer.json")
+        with open(recorded, "w") as fh:
+            fh.write(answer)
+        env = {"PATH": d + os.pathsep + os.environ.get("PATH", ""), "FAKE_GH_JSON": recorded}
+        if gh_exit:
+            env["FAKE_GH_EXIT"] = str(gh_exit)
+        return script("issues.py", args=args, env=env)
+
+
+# --------------------------------------------------------------------------
+# Scenarios
+# --------------------------------------------------------------------------
+@scenario
+def hooks_are_wired_to_real_scripts():
+    """hooks.json runs guard.py before tools and runlog.py after Bash, and both files exist."""
+    with open(os.path.join(ROOT, "hooks", "hooks.json"), encoding="utf-8") as fh:
+        hooks = json.load(fh)["hooks"]
+    pre = hooks["PreToolUse"][0]
+    check("Bash" in pre["matcher"].split("|") and "Edit" in pre["matcher"].split("|"),
+          "the guard must cover Bash and the file tools: %r" % pre["matcher"])
+    check(pre["hooks"][0].get("onFailure") == "block", "a crashing guard must block, not allow")
+    for event in ("PreToolUse", "PostToolUse", "PostToolUseFailure"):
+        for entry in hooks[event]:
+            for hook in entry["hooks"]:
+                m = re.search(r'\$\{CLAUDE_PLUGIN_ROOT\}/(scripts/\w+\.py)', hook["command"])
+                check(m, "%s: no script path in %r" % (event, hook["command"]))
+                check(os.path.isfile(os.path.join(ROOT, m.group(1))), "%s: %s does not exist" % (event, m.group(1)))
+    check("guard.py" in pre["hooks"][0]["command"], "PreToolUse must run guard.py")
+    for event in ("PostToolUse", "PostToolUseFailure"):
+        check("runlog.py" in hooks[event][0]["hooks"][0]["command"], "%s must run runlog.py" % event)
+
+
+@scenario
+@with_project
+def guard_probe_denial_starts_with_the_marker(p):
+    """Step 0 of /feature and /fix relies on the denial text starting 'Harness guard:'."""
+    kind, reason = p.guard("rm -rf /tmp/harness-guard-probe-does-not-exist")
+    check(kind == "deny", "the probe must be denied, got %r" % kind)
+    check(reason.startswith("Harness guard:"), "the denial must start with 'Harness guard:', got %r" % reason)
+
+
+@scenario
+@with_project
+def push_needs_gate_evidence_from_the_hook_log(p):
+    """No evidence, a failed gate and a gate older than an edit are refused; a pass is accepted."""
+    push = "git push -u origin feat/foo"
+    kind, reason = p.guard(push)
+    check(kind == "deny" and "gates are not verified" in reason, "push without evidence: %r %r" % (kind, reason))
+    p.gate_ran(1)
+    kind, reason = p.guard(push)
+    check(kind == "deny", "a failing gate must not allow a push")
+    p.gate_ran(0)
+    check(p.guard(push) == ("", ""), "a passing gate after the failure must allow the push: %r" % (p.guard(push),))
+    later = time.time() + 30
+    os.utime(os.path.join(p.wt, "b.txt"), (later, later))
+    kind, reason = p.guard(push)
+    check(kind == "deny" and "changed after" in reason, "an edit after the gates must make them stale: %r" % reason)
+    p.gate_ran(0)
+    check(p.guard("gh pr create --base main --title t")[0] == "deny", "the clock is the file time, so a rerun "
+          "older than the edit must still be refused")
+
+
+@scenario
+@with_project
+def agent_cannot_mark_an_issue_ready(p):
+    """The guard process refuses every way of adding agent-ready that it can read."""
+    for command in ("gh issue edit 7 --add-label agent-ready",
+                    "gh issue create --title t --body b --label harness:bug,agent-ready",
+                    "gh label edit wip --name agent-ready"):
+        kind, reason = p.guard(command, cwd=p.root)
+        check(kind == "deny" and "agent-ready" in reason, "%r was not refused: %r %r" % (command, kind, reason))
+    check(p.guard("gh issue create --title t --body b --label harness:bug", cwd=p.root) == ("", ""),
+          "an ordinary labelled issue must be allowed")
+
+
+@scenario
+def issues_cli_gives_a_skill_only_its_own_kind():
+    """issues.py read: the right skill gets the body; a wrong or missing label gets exit 2 and no text."""
+    feature = issue_json(["harness:feature"])
+    done = issues_cli(feature, "read", "7", "--skill", "feature")
+    check(done.returncode == 0 and "THE ISSUE BODY" in done.stdout, "feature must read a feature issue")
+    check(json.loads(done.stdout)["kind"] == "feature", "kind missing from the output")
+    for skill in ("fix", "prd"):
+        done = issues_cli(feature, "read", "7", "--skill", skill)
+        check(done.returncode == 2, "/%s must be refused (exit %d)" % (skill, done.returncode))
+        check("THE ISSUE BODY" not in done.stdout + done.stderr, "a refused issue must not leak its text")
+    done = issues_cli(issue_json([]), "read", "7", "--skill", "fix")
+    check(done.returncode == 2 and "THE ISSUE BODY" not in done.stdout, "an unlabelled issue must be refused")
+    done = issues_cli(issue_json(["harness:bug", "harness:feature"]), "read", "7", "--skill", "fix")
+    check(done.returncode == 2, "two kind labels must be refused")
+
+
+@scenario
+def issues_cli_reports_a_gh_failure_apart_from_a_refusal():
+    """exit 1 means gh failed (nothing was decided); exit 2 means the issue was refused."""
+    done = issues_cli("{}", "read", "7", "--skill", "fix", gh_exit=4)
+    check(done.returncode == 1, "a gh failure must exit 1, got %d" % done.returncode)
+    done = issues_cli(json.dumps({"data": {"repository": {"issue": None}}}), "read", "99", "--skill", "fix")
+    check(done.returncode == 1 and "not found" in done.stderr, "a missing issue must exit 1: %r" % done.stderr)
+
+
+@scenario
+def issues_cli_ready_label_stops_counting_after_an_edit():
+    """--require-ready accepts agent-ready only if the text did not change after it was added."""
+    labelled = {"__typename": "LabeledEvent", "createdAt": T1, "label": {"name": "agent-ready"}}
+    labels = ["harness:bug", "agent-ready"]
+    ok = issues_cli(issue_json(labels, edited=None, events=[labelled]), "read", "7", "--skill", "fix", "--require-ready")
+    check(ok.returncode == 0 and json.loads(ok.stdout)["agent_ready"] == "yes", "a fresh label must count")
+    stale = issues_cli(issue_json(labels, edited=T2, events=[labelled]), "read", "7", "--skill", "fix", "--require-ready")
+    check(stale.returncode == 2, "an edit after the label must refuse (exit %d)" % stale.returncode)
+
+
+def skill_texts():
+    for name in sorted(os.listdir(os.path.join(ROOT, "skills"))):
+        path = os.path.join(ROOT, "skills", name, "SKILL.md")
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as fh:
+                yield name, fh.read()
+
+
+@scenario
+def skills_read_issues_only_through_the_script():
+    """Each skill that reads issues passes its own name to --skill and forbids gh issue view / gh api."""
+    for name, text in skill_texts():
+        for used in re.findall(r"issues\.py\"? (?:read|list)[^\n`]*?--skill (\w+)", text):
+            check(used == name, "skills/%s passes --skill %s" % (name, used))
+        for line in text.splitlines():
+            if re.search(r"gh issue view|gh api", line):
+                check(re.search(r"\bnever\b|\bnot\b|\bdo not\b", line, re.I),
+                      "skills/%s tells the model to read issues directly: %r" % (name, line.strip()[:120]))
+    reads = {n for n, t in skill_texts() if "issues.py" in t}
+    check({"prd", "plan", "feature", "fix"} <= reads, "prd, plan, feature and fix must use issues.py (found %s)" % sorted(reads))
+
+
+@scenario
+def skills_and_agents_point_to_files_that_exist():
+    """Every ${CLAUDE_PLUGIN_ROOT}/... path in a skill or agent exists, and every script is named right."""
+    texts = list(skill_texts())
+    agents = os.path.join(ROOT, "agents")
+    for fname in sorted(os.listdir(agents)):
+        with open(os.path.join(agents, fname), encoding="utf-8") as fh:
+            texts.append(("agents/" + fname, fh.read()))
+    count = 0
+    for name, text in texts:
+        for rel in re.findall(r"\$\{CLAUDE_PLUGIN_ROOT\}/([\w./-]+)", text):
+            count += 1
+            check(os.path.exists(os.path.join(ROOT, rel)), "%s refers to %s, which does not exist" % (name, rel))
+    check(count > 0, "no plugin paths found at all; the pattern is probably wrong")
+
+
+def run_all(selected=None):
+    results = []
+    for fn in SCENARIOS:
+        started = time.time()
+        try:
+            fn()
+            results.append((fn.__name__, fn.__doc__, None, time.time() - started))
+        except Exception as exc:
+            results.append((fn.__name__, fn.__doc__, "%s: %s" % (type(exc).__name__, exc), time.time() - started))
+    return results
+
+
+def main(argv):
+    quiet = "-q" in argv
+    failed = 0
+    results = run_all()
+    for name, doc, error, secs in results:
+        failed += error is not None
+        if error is None and quiet:
+            continue
+        print("%-4s %-58s %4.1fs" % ("ok" if error is None else "FAIL", name, secs))
+        if error:
+            print("       " + error)
+    print("%d scenarios, %d failed" % (len(results), failed))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
