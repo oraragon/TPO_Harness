@@ -32,6 +32,6 @@ python3 evals/guard/run.py -q   # only the cases that differ
 python3 -m unittest discover -s tests/guard   # the same cases, inside the normal tests
 ```
 
-A case has `id`, `command`, `branch` (the fake current branch), `expect` (`allow`, `deny` or `ask`), `source` (where it came from) and, optionally, `reason_contains`.
+A case has `id`, `command`, `branch` (the fake current branch), `expect` (`allow`, `deny` or `ask`), `source` (where it came from) and, optionally, `reason_contains`, `unattended` (`true`: `HARNESS_UNATTENDED=1` and permission mode `dontAsk`; the branch prefix is `harness/`) and `gates` (`false`: no passing gate run on record).
 
 **Add a case whenever a real run shows the guard refusing something harmless or letting something through.** Put the exact command in, say where it was seen in `source` (no project names or personal data), and run the cases before and after your fix: the new case must fail first. A refusal that is kept on purpose also gets a case, with the reason in `source`, so nobody loosens it by accident.

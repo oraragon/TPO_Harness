@@ -17,6 +17,7 @@ An **unattended mode**, for runs started by another program, is being built: no 
 - [Quick start](#quick-start)
 - [Skills](#skills)
 - [Issues and labels](#issues-and-labels)
+- [Unattended runs](#unattended-runs-not-usable-yet)
 - [Project configuration](#project-configuration)
 - [Safety](#safety)
 - [Working on the harness](#working-on-the-harness)
@@ -139,7 +140,7 @@ Only you can start a skill, and no skill ever merges. In the parameters, `<…>`
 
 | Skill | Parameters | Result |
 |---|---|---|
-| [`/harness:init`](#harnessinit) | `[--scaffold] [notes]` | Project configured |
+| [`/harness:init`](#harnessinit) | `[--scaffold] [--headless-profile] [notes]` | Project configured |
 | [`/harness:prd`](#harnessprd) | `<idea \| idea issue number>` | A PRD, as a GitHub issue |
 | [`/harness:plan`](#harnessplan) | `<feature issue number \| task>` | A plan, as an issue comment or a file |
 | [`/harness:feature`](#harnessfeature) | `<feature issue number \| task \| plan file>` | A pull request |
@@ -160,6 +161,7 @@ Checks that a project is ready and proposes its configuration. It reads only, un
 |---|---|
 | none | Check, report and propose the config files. On an already configured project, report what has drifted |
 | `--scaffold` | Also create what is missing (Makefile, test setup, fakes for external services), prove each gate can fail, and open a pull request |
+| `--headless-profile` | Also install the permissions for [unattended runs](#unattended-runs-not-usable-yet) |
 | free text | Notes about the project |
 
 It stops if there is no GitHub remote, no active `gh` account, no write access, or Issues are disabled. It also offers to create the [labels](#issues-and-labels).
@@ -279,6 +281,20 @@ A label says what each issue is, and each skill reads only its own. A script (`s
 - Plan comments are read only from people with write access.
 - `/harness:init` creates the labels.
 
+## Unattended runs (not usable yet)
+
+No skill runs unattended yet. The permissions for it exist: `/harness:init --headless-profile` writes `.claude/settings.unattended.json` ([template](templates/settings.unattended.json)), and a run is started like this:
+
+```
+HARNESS_UNATTENDED=1 claude -p "/harness:feature --unattended 12" \
+  --permission-mode dontAsk --settings .claude/settings.unattended.json
+```
+
+- Nobody can answer a prompt, so whatever the profile and the project's settings do not allow is refused.
+- A `--settings` file is added to the project's settings, and an `ask` rule wins over an `allow` rule. `init` therefore removes `Bash(git push *)` from the `ask` list of a project that gets the profile, and the guard asks before each push instead. In a session without the plugin, such a project no longer asks.
+- With `HARNESS_UNATTENDED=1` and `--permission-mode dontAsk` the guard does not ask: it allows `git push -u origin <branch_prefix>…` and refuses every other push. Gate evidence, protected branches and the rest still apply.
+- The profile is per machine (it holds the plugin's path) and is not committed. It has not been used in a real run.
+
 ## Project configuration
 
 `/harness:init` writes these into your project; commit them.
@@ -312,6 +328,8 @@ A guard hook (`scripts/guard.py`) checks every command and file access in config
 - reading `.env` files or anything in `deny_paths`, or printing environment variables with `printenv` (except `HARNESS_UNATTENDED`) or with an `env` that runs no command;
 - pushing or opening a pull request before every gate has passed on the latest changes.
 
+It also asks you to confirm every `git push`.
+
 **Know its limits.** It is a local safety net against mistakes, not a security boundary: it cannot see what a script does once run, and it does not apply to sessions without the plugin. For a real merge gate, turn on branch protection on GitHub. The harness also cannot limit spending; set that limit in your Anthropic account. To report a way around the guard, see [SECURITY.md](SECURITY.md).
 
 Each run keeps a log of its gate runs, commits, pushes and refusals in `.claude/worktrees/<name>.run.jsonl`.
@@ -328,7 +346,7 @@ Open this repository only to change the harness itself.
 | `scripts/` | `guard.py`, `runlog.py`, `issues.py` |
 | `templates/` | Files copied into projects |
 | `references/` | Instructions shared by several skills |
-| `tests/` | Tests of the three scripts |
+| `tests/` | Tests of the three scripts and of the permission templates |
 | [`evals/`](evals/README.md) | Regression cases without a model: guard cases from real runs, and the scripts wired together |
 | [`docs/DESIGN.md`](docs/DESIGN.md) | Design decisions, backlog, known limitations, roadmap |
 

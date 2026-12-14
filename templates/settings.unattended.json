@@ -1,0 +1,44 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(.env)",
+      "Read(.env.*)",
+      "Read(*.env)",
+      "Read(!.env.example)",
+      "Edit(.env)",
+      "Edit(.env.*)",
+      "Edit(*.env)",
+      "Edit(!.env.example)",
+      "Bash(git push --force *)",
+      "Bash(git push -f *)",
+      "Bash(git push * main)",
+      "Bash(git push * master)",
+      "Bash(gh pr merge *)",
+      "Bash(rm -rf *)",
+      "Bash(sudo *)",
+      "Bash(vercel *)"
+    ],
+    "allow": [
+      "Edit(.claude/worktrees/**)",
+      "EnterWorktree",
+      "Bash(printenv HARNESS_UNATTENDED)",
+      "Bash(date +%s)",
+      "Bash(gh auth status)",
+      "Bash(gh repo view *)",
+      "Bash(gh pr list *)",
+      "Bash(gh pr create *)",
+      "Bash(gh issue comment *)",
+      "Bash(python3 \"<plugin_root>/scripts/issues.py\" read *)",
+      "Bash(git fetch origin *)",
+      "Bash(git check-ignore *)",
+      "Bash(git worktree add .claude/worktrees/*)",
+      "Bash(git add *)",
+      "Bash(git -c user.name=* commit *)",
+      "Bash(git push -u origin <branch_prefix>*)",
+      "Bash(<gates.test>)",
+      "Bash(<gates.lint>)",
+      "Bash(<gates.build>)",
+      "Bash(<gates.typecheck>)"
+    ]
+  }
+}

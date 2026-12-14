@@ -1,7 +1,7 @@
 ---
 description: Check that the current project is ready for the harness (git host, access, runtime, environment, gates, worktree readiness, sensitive folders, reviewers, identity) and propose the .harness/config.yaml and related files. With --scaffold, also create what is missing (Makefile, test setup, fakes for external services) and open a pull request. Read-only until the user approves. Only the user starts it.
 disable-model-invocation: true
-argument-hint: [--scaffold] [optional notes about the project]
+argument-hint: [--scaffold] [--headless-profile] [optional notes about the project]
 ---
 
 # /harness:init
@@ -11,6 +11,8 @@ Arguments from the user: **$ARGUMENTS**
 **Never unattended.** If the first word of the arguments above is `--unattended`, reply in one line that `/harness:init` is interactive only, because deciding what to build stays with a person, and stop: run no tool and change nothing.
 
 If they include `--scaffold`, you are in **scaffold mode**: follow every step below, with the changes in "Scaffold mode". Anything else is notes about the project. Without `--scaffold`, never create tests, fakes or source files.
+
+If they include `--headless-profile`, or the user asks in the notes for the unattended permission profile, also do "Headless profile" below. Otherwise never write that file and never remove a permission rule.
 
 You prepare the project in the current directory to be worked on by the harness. You first inspect, then report, then propose, and only after approval you write files. You decide nothing the project must decide: ask.
 
@@ -66,7 +68,7 @@ Find the plugin's templates: they are in the plugin root, two levels above this 
 
 ## 5. Repository hygiene and reviewers
 
-- `.gitignore` must contain `.claude/worktrees/`. Does `.claude/settings.json` exist, and which of the template's deny and ask rules (`templates/settings.json`) are missing?
+- `.gitignore` must contain `.claude/worktrees/`. Does `.claude/settings.json` exist, and which of the template's deny and ask rules (`templates/settings.json`) are missing? (In a project with `.claude/settings.unattended.json` or the headless profile's `.gitignore` line, the `Bash(git push *)` ask rule is meant to be absent: see "Headless profile".)
 - `.claude/agents/`: read each agent's name and description and propose `reviewers.project` entries with path globs. The user confirms the paths; they are a judgement.
 - `CLAUDE.md`, `CONTRIBUTING.md`, `CODEOWNERS`, a pull request template: what they say about tests, commit style and review. Do not copy their content into the config; the harness reads them at run time.
 
@@ -130,6 +132,21 @@ Only what the discovery found missing:
 2. Write on `chore/harness-init` (step 9), then commit with the approved identity. If the branch already exists, ask.
 3. Prove the gates in a throwaway worktree of that commit: `git worktree add --detach .claude/worktrees/init-check chore/harness-init`. Run each gate, then **prove that each one can fail** as in step 4, putting the defect in the project's real code, not only in a test. A gate that stays green on the defect is removed from the config or fixed, never kept as it is. If you cannot make `gates.test` real, stop and say that init does not pass, and why. Remove the worktree afterwards.
 4. Ask whether to publish. Only on a yes, push the branch and open a pull request against the default branch. Its body lists what was created, each fake and what it replaces, each gate with its passing run and its negative proof, and what the tests do **not** cover. Never merge it.
+
+## Headless profile (`--headless-profile`)
+
+The permissions of a run that another program starts with `claude -p`, where nobody can answer a prompt. Only on request. Include it in the proposal (step 8) and write it in step 9, after approval.
+
+1. `.claude/settings.unattended.json`, from `templates/settings.unattended.json`:
+   - `deny`: the same list as the project's `.claude/settings.json` will have after this run.
+   - `<branch_prefix>`: the value of `git.branch_prefix`.
+   - `<plugin_root>`: the absolute path of the plugin root (the folder that holds `templates/`). If that path contains a version number, put `*` in its place, so an update does not break the rule.
+   - `Bash(<gates.test>)` and the other gate entries: each configured gate command exactly as in the config. Remove the entries of gates that are not configured.
+   - Add nothing broader: no rule for a whole tool, `git *`, `gh *` or an interpreter. Targeted test commands are the user's choice; ask.
+2. Remove `Bash(git push *)` from the `ask` list of the project's `.claude/settings.json`. This is the one case where you remove an existing entry: show the diff, say why, and wait for the user's yes. An `ask` rule wins over any `allow` rule, so with it an unattended run can never push. The harness guard still asks before every push in other sessions. Say plainly what is lost: in a session without the plugin, or with a version of it older than this one, nothing asks before a push. If the user says no, do not install the profile.
+3. An `ask` rule for `git push` in `.claude/settings.local.json` or in the user's own settings blocks the run too. Report it; do not edit those files.
+4. Add `.claude/settings.unattended.json` to `.gitignore`: it holds a path of this machine.
+5. Tell the user how a run is started (see the harness README), that no skill runs unattended until it says so there, and that the profile has not been proven against their project until a run has used it.
 
 ## Always
 

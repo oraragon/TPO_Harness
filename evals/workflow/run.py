@@ -61,6 +61,7 @@ limits:
   max_minutes: 45
 git:
   base_branch: main
+  branch_prefix: feat/
   protected_branches: [main]
 guard:
   deny_paths: []
@@ -93,10 +94,12 @@ class Project:
     def close(self):
         self.tmp.cleanup()
 
-    def guard(self, command, cwd=None):
+    def guard(self, command, cwd=None, unattended=False, mode=None):
         """Run guard.py as the PreToolUse hook; return the decision it printed ('' = allowed)."""
-        payload = json.dumps({"tool_name": "Bash", "cwd": cwd or self.wt, "tool_input": {"command": command}})
-        done = script("guard.py", payload, env={"CLAUDE_PROJECT_DIR": self.root})
+        payload = json.dumps({"tool_name": "Bash", "cwd": cwd or self.wt, "tool_input": {"command": command},
+                              "permission_mode": mode or ("dontAsk" if unattended else "default")})
+        done = script("guard.py", payload, env={"CLAUDE_PROJECT_DIR": self.root,
+                                                "HARNESS_UNATTENDED": "1" if unattended else ""})
         check(done.returncode == 0, "guard.py exited %d: %s" % (done.returncode, done.stderr))
         if not done.stdout.strip():
             return "", ""
@@ -197,7 +200,7 @@ def push_needs_gate_evidence_from_the_hook_log(p):
     kind, reason = p.guard(push)
     check(kind == "deny", "a failing gate must not allow a push")
     p.gate_ran(0)
-    check(p.guard(push) == ("", ""), "a passing gate after the failure must allow the push: %r" % (p.guard(push),))
+    check(p.guard(push)[0] == "ask", "a passing gate must leave only the confirmation: %r" % (p.guard(push),))
     later = time.time() + 30
     os.utime(os.path.join(p.wt, "b.txt"), (later, later))
     kind, reason = p.guard(push)
@@ -327,6 +330,20 @@ def skills_that_decide_what_to_build_refuse_unattended():
                 check(part in line, "skills/%s: the refusal must say %r" % (name, part))
         else:
             check(REFUSAL not in text, "skills/%s must not refuse unattended mode" % name)
+
+
+@scenario
+@with_project
+def unattended_push_is_silent_only_for_the_agents_own_branch(p):
+    """Headless, no one can answer: the guard stays out of the way for prefix branches and denies the rest."""
+    push = "git push -u origin feat/foo"
+    check(p.guard(push, unattended=True)[0] == "deny", "unattended pushes need gate evidence too")
+    p.gate_ran(0)
+    check(p.guard(push, unattended=True) == ("", ""), "refused: %r" % (p.guard(push, unattended=True),))
+    check(p.guard(push)[0] == "ask", "without the variable the push must ask")
+    check(p.guard(push, mode="dontAsk")[0] == "ask", "permission mode alone must not switch it on")
+    for command in ("git push", "git push -u origin other/x", "git push -u origin feat/foo other"):
+        check(p.guard(command, unattended=True)[0] == "deny", "%r must be denied" % command)
 
 
 def run_all(selected=None):

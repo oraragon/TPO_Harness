@@ -5,12 +5,13 @@
     python3 evals/guard/run.py -q         # only the cases that differ
 
 No model, no network, no GitHub: the guard is called directly with a fake git branch.
-A case is {id, command, branch, expect: allow|deny|ask, reason_contains?, source}.
+A case is {id, command, branch, expect: allow|deny|ask, reason_contains?, unattended?, gates?, source}.
 Every guard refusal or miss seen in a real run becomes a case, so it cannot come back.
 """
 import json
 import os
 import sys
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -40,9 +41,14 @@ def load(path=CASES):
 def judge(case):
     """Return (ok, got, reason) for one case."""
     payload = {"tool_name": "Bash", "tool_input": {"command": case["command"]}, "cwd": "/work/repo"}
-    kind, reason = guard.decide_full(payload, branch_fn=lambda _cwd: case["branch"],
-                                     protected=guard.DEFAULT_PROTECTED,
-                                     gate_check=lambda _cwd: (True, ""))
+    unattended = case.get("unattended", False)
+    if unattended:
+        payload["permission_mode"] = "dontAsk"
+    gates = case.get("gates", True)
+    with mock.patch.dict(os.environ, {"HARNESS_UNATTENDED": "1" if unattended else "0"}):
+        kind, reason = guard.decide_full(payload, branch_fn=lambda _cwd: case["branch"],
+                                         protected=guard.DEFAULT_PROTECTED, branch_prefix="harness/",
+                                         gate_check=lambda _cwd: (gates, "" if gates else "gates are not verified"))
     got = kind or "allow"
     ok = got == case["expect"]
     needle = case.get("reason_contains")

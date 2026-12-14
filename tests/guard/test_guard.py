@@ -33,9 +33,7 @@ ALLOW = [
     ("env FOO=1 make test 2>&1", F), ("env >out.txt make test", F), ("env --version", F), ("env --help", F),
     ("git status", F), ("git diff main...HEAD", F), ("git log main..HEAD --oneline", F),
     ("git add -A", F), ('git commit -m "msg"', F), (HEREDOC_COMMIT, F),
-    ("git push -u origin feat/x", F), ("git push origin HEAD", F), ("git push", F),
-    ("git push origin feat/x", F), ("git push --tags origin", F), ("git push origin feat/main", F),
-    ("git push origin main-fix", F), ("git checkout -b feat/y", F), ("git checkout main", F),
+    ("git checkout -b feat/y", F), ("git checkout main", F),
     ("git merge main", F), ("git fetch origin", F), ("git pull --ff-only", F), ("git stash", F),
     ("git rebase main", F), ("git branch -d feat/old", F), ("git clean -fd", F),
     ("git worktree add .claude/worktrees/x -b feat/x origin/main", F), ("git worktree list", F),
@@ -145,6 +143,10 @@ DENY = [
 
 # (command, branch) that must NOT be refused but MUST ask the user first
 ASK = [
+    # every push asks: the unattended profile leaves no permission rule to do it
+    ("git push -u origin feat/x", F), ("git push origin HEAD", F), ("git push", F),
+    ("git push origin feat/x", F), ("git push --tags origin", F), ("git push origin feat/main", F),
+    ("git push origin main-fix", F), ("git -C /tmp/repo push", F), ("git push --dry-run origin feat/x", F),
     ("git branch -D feat/old", F), ("git branch -d -f feat/old", F), ("git branch -df feat/old", F),
     ("git branch --delete --force feat/old", F), ("git -C /tmp/repo branch -D feat/old", F),
     ("git worktree remove --force .claude/worktrees/x", F), ("git worktree remove -f .claude/worktrees/x", F),
@@ -200,6 +202,66 @@ class TestAsk(unittest.TestCase):
                     "git branch -D main"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(decide_full(cmd, F)[0], "deny")
+
+
+UNATTENDED_PUSH = [
+    "git push -u origin harness/12-x", "git push --set-upstream origin harness/x", "git push origin harness/x",
+    "git -C .claude/worktrees/x push -u origin harness/x", "git push -u origin harness/x 2>&1",
+]
+UNATTENDED_REFUSED = [
+    "git push", "git push origin HEAD", "git push -u origin feat/x", "git push -u origin harness/",
+    "git push -u origin harness/x other", "git push -u origin harness/x:other", "git push -u upstream harness/x",
+    "git push --tags origin harness/x", "git push -u origin harness/x --follow-tags",
+    "git -c remote.origin.url=/tmp/r push -u origin harness/x", "git push -u origin main",
+    "git push -u origin harness/x main", "git push -f origin harness/x", "gh pr merge 5",
+    "gh issue edit 5 --add-label agent-ready",
+]
+
+
+class TestUnattendedPush(unittest.TestCase):
+    """Unattended = HARNESS_UNATTENDED=1 and permission_mode dontAsk: no one can answer a prompt."""
+
+    def run_push(self, cmd, variable="1", mode="dontAsk", prefix="harness/", gates=True):
+        payload = {"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": "/work/repo"}
+        if mode:
+            payload["permission_mode"] = mode
+        with mock.patch.dict(os.environ, {"HARNESS_UNATTENDED": variable} if variable else {}):
+            if not variable:
+                os.environ.pop("HARNESS_UNATTENDED", None)
+            return guard.decide_full(payload, branch_fn=lambda _cwd: F, protected=guard.DEFAULT_PROTECTED,
+                                     gate_check=lambda _cwd: (gates, "no gate run"), branch_prefix=prefix)
+
+    def test_prefix_branches_pass_without_a_prompt(self):
+        for cmd in UNATTENDED_PUSH:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.run_push(cmd), (None, None))
+
+    def test_everything_else_is_denied(self):
+        for cmd in UNATTENDED_REFUSED:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.run_push(cmd)[0], "deny")
+
+    def test_no_branch_prefix_means_no_push(self):
+        for prefix in ("", None):
+            with self.subTest(prefix=prefix):
+                self.assertEqual(self.run_push("git push -u origin harness/x", prefix=prefix)[0], "deny")
+
+    def test_gate_evidence_is_still_required(self):
+        self.assertEqual(self.run_push("git push -u origin harness/x", gates=False)[0], "deny")
+
+    def test_one_condition_alone_still_asks(self):
+        for variable, mode in (("1", "default"), ("1", None), ("", "dontAsk"), ("0", "dontAsk")):
+            with self.subTest(variable=variable, mode=mode):
+                self.assertEqual(self.run_push("git push -u origin harness/x", variable, mode)[0], "ask")
+
+    def test_branch_prefix_is_read_from_the_config(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, ".harness"))
+            with open(os.path.join(d, ".harness", "config.yaml"), "w") as fh:
+                fh.write('git:\n  branch_prefix: "bot/"   # agent branches\n')
+            clean = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
+            with mock.patch.dict(os.environ, clean, clear=True):
+                self.assertEqual(guard.resolve_branch_prefix({"cwd": d}), "bot/")
 
 
 class TestCwdTracking(unittest.TestCase):
@@ -378,7 +440,7 @@ class TestEndToEnd(unittest.TestCase):
             self.assertIn("deny", on_main.stdout)
             subprocess.run(git + ["checkout", "-q", "-b", "feat/x"], check=True)
             on_feat = self.run_guard(self.payload("git push", d), project_dir=d)
-            self.assertEqual(on_feat.stdout, "")
+            self.assertIn('"ask"', on_feat.stdout)
 
     def make_project(self, d, config_text=""):
         os.makedirs(os.path.join(d, ".harness"))
@@ -391,7 +453,7 @@ class TestEndToEnd(unittest.TestCase):
             denied = self.run_guard(self.payload("git push origin development", d), project_dir=d)
             self.assertIn("deny", denied.stdout)
             allowed = self.run_guard(self.payload("git push origin feat/x", d), project_dir=d)
-            self.assertEqual(allowed.stdout, "")
+            self.assertIn('"ask"', allowed.stdout)
 
     def test_env_overrides_config_and_default_applies_without_key(self):
         with tempfile.TemporaryDirectory() as d:
@@ -400,7 +462,7 @@ class TestEndToEnd(unittest.TestCase):
                                       extra_env={"HARNESS_PROTECTED_BRANCHES": "staging"})
             self.assertIn("deny", env_wins.stdout)
             cfg_only = self.run_guard(self.payload("git push origin main", d), project_dir=d)
-            self.assertEqual(cfg_only.stdout, "")  # config replaces the default list
+            self.assertIn('"ask"', cfg_only.stdout)  # config replaces the default list
         with tempfile.TemporaryDirectory() as d:
             self.make_project(d, "project:\n  name: x\n")
             default = self.run_guard(self.payload("git push origin main", d), project_dir=d)
