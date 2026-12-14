@@ -2,7 +2,8 @@
 """PreToolUse safety guard for the TPO harness (stdlib only, Python 3.9+).
 
 Reads the hook payload on stdin. Prints a JSON deny decision when a tool call
-breaks a harness safety rule; prints nothing (no decision) otherwise.
+breaks a harness safety rule, or an ask decision when the user must confirm it
+(every `git push`, forced removals); prints nothing (no decision) otherwise.
 
 The guard is a no-op unless the project opted in with `.harness/config.yaml`,
 because plugin hooks fire in every session where the plugin is enabled.
@@ -25,6 +26,7 @@ from typing import Callable, List, Optional
 DEFAULT_PROTECTED = ("main", "master")
 PROTECTED_KEY = re.compile(r"^\s*protected_branches\s*:\s*\[([^\]]*)\]")
 DENY_PATHS_KEY = re.compile(r"^\s*deny_paths\s*:\s*\[([^\]]*)\]")
+BRANCH_PREFIX_KEY = re.compile(r"""^\s*branch_prefix\s*:\s*["']?([^"'\s#]+)""")
 MAX_DEPTH = 5
 
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish"}
@@ -293,7 +295,11 @@ def parse(command: str, depth: int = 0) -> List[Cmd]:
 class Ctx:
     def __init__(self, cwd: str, branch_fn: Callable[[str], Optional[str]],
                  protected: tuple = DEFAULT_PROTECTED, deny_paths: tuple = (),
-                 gate_check: Optional[Callable[[str], tuple]] = None) -> None:
+                 gate_check: Optional[Callable[[str], tuple]] = None,
+                 unattended: bool = False, branch_prefix: Optional[str] = None) -> None:
+        # No one can answer a prompt: a push is silent for the agent's own branch and denied otherwise.
+        self.unattended = unattended
+        self.branch_prefix = branch_prefix
         self.cwd = cwd
         self.branch_fn = branch_fn
         self.protected = protected
@@ -324,6 +330,24 @@ WRAPPER_VALUE_OPTS = {"sudo": {"-u", "-g", "-h", "-p", "-C", "-D"}, "doas": {"-u
 XARGS_VALUE_OPTS = {"-n", "-I", "-L", "-P", "-s", "-d", "-E", "-a", "-J"}
 
 
+# A redirection word: group 2 is a descriptor copy (2>&1), which takes no target; group 3 is an attached target.
+REDIRECT = re.compile(r"^(?:\d*|&)(?:>>|>\||>|<)(&(?:\d+|-))?&?(.*)$")
+
+
+def without_redirects(words: List[str]) -> List[str]:
+    out: List[str] = []
+    skip_target = False
+    for word in words:
+        m = REDIRECT.match(word)
+        if skip_target:
+            skip_target = False
+        elif m:
+            skip_target = not m.group(1) and not m.group(2)
+        else:
+            out.append(word)
+    return out
+
+
 def strip_wrappers(words: List[str]) -> List[str]:
     w = list(words)
     while w:
@@ -333,13 +357,15 @@ def strip_wrappers(words: List[str]) -> List[str]:
         exe = os.path.basename(w[0])
         if exe == "env":
             w.pop(0)
-            had_args = bool(w)
+            only_help = False
             while w and (w[0].startswith("-") or ENV_ASSIGN.match(w[0])):
                 opt = w.pop(0)
+                only_help = only_help or opt in ("--help", "--version")
                 if opt in ("-u", "-C", "-S") and w:
                     w.pop(0)
-            if not w and not had_args:
-                return ["printenv"]
+            # With no command to run, env prints the environment (env -0, env > file, env FOO=1).
+            if not without_redirects(w):
+                return [] if only_help else ["printenv"]
             continue
         if exe == "xargs":
             w.pop(0)
@@ -408,6 +434,23 @@ def require_gate_evidence(ctx: Ctx, cwd: str) -> None:
         raise Deny("gates are not verified: " + reason)
 
 
+def require_unattended_push(global_args: List[str], rest: List[str], ctx: Ctx) -> None:
+    """Allow only `git [-C dir] push [-u] origin <branch_prefix>name` when no one can answer a prompt.
+
+    The profile's allow rule ends in `*`, which also matches more arguments, so the shape is checked here.
+    """
+    words = without_redirects(rest)
+    if words[:1] in (["-u"], ["--set-upstream"]):
+        words = words[1:]
+    prefix = ctx.branch_prefix
+    plain_options = all(a == "-C" for a in global_args[::2]) and len(global_args) % 2 == 0
+    if not (prefix and plain_options and len(words) == 2 and words[0] == "origin"
+            and words[1].startswith(prefix) and len(words[1]) > len(prefix)
+            and not any(c in words[1] for c in ":+$`*?")):
+        raise Deny("unattended runs may only run `git push -u origin %s<name>` (git.branch_prefix)"
+                   % (prefix or "<branch_prefix>"))
+
+
 def git_rule(args: List[str], ctx: Ctx) -> None:
     cwd = ctx.cwd
     i = 0
@@ -427,9 +470,12 @@ def git_rule(args: List[str], ctx: Ctx) -> None:
     if i >= len(args):
         return
     sub, rest = args[i], args[i + 1:]
+    global_args = args[:i]
     flags = flags_of(rest)
     pos = [a for a in rest if not a.startswith("-")]
 
+    if sub in ("diff", "log", "show") and ctx.unattended and any(f.split("=")[0] == "--output" for f in flags):
+        raise Deny("git %s --output writes a file; unattended runs only read with it" % sub)
     if sub == "push":
         for f in flags:
             if f.startswith("--force") or f in ("--mirror", "--all", "--delete", "--prune"):
@@ -443,6 +489,10 @@ def git_rule(args: List[str], ctx: Ctx) -> None:
             deny_if_protected_push(spec, ctx, cwd)
         if not specs and (ctx.branch_fn(cwd) in ctx.protected):
             raise Deny("current branch is protected; push from a feature branch and open a PR")
+        if ctx.unattended:
+            require_unattended_push(global_args, rest, ctx)
+        else:
+            ctx.asks.append("git push publishes your commits to the remote; confirm")
         if not any(f in ("--dry-run", "-n") for f in flags):
             require_gate_evidence(ctx, cwd)
     elif sub in ("commit", "merge", "cherry-pick", "revert", "rebase", "am"):
@@ -507,6 +557,8 @@ def gh_rule(args: List[str], ctx: Optional[Ctx] = None) -> None:
     group = pos[0] if pos else ""
     action = pos[1] if len(pos) > 1 else ""
     deny_ready_label(group, action, args)
+    if group == "issue" and action in ("create", "new") and ctx is not None and ctx.unattended:
+        raise Deny("an unattended run creates no issues: put drafts in the result's followups")
     if (group, action) == ("pr", "merge"):
         raise Deny("merging PRs is a human decision")
     if (group, action) == ("pr", "create") and ctx is not None:
@@ -719,7 +771,8 @@ def analyze(words: List[str], cmd: Cmd, ctx: Ctx, depth: int = 0) -> None:
         if path_denied(word, ctx.deny_paths):
             raise Deny("access to a protected directory is not allowed (deny_paths)")
 
-    if exe == "printenv":
+    # HARNESS_UNATTENDED is the switch of unattended mode (references/unattended.md), not a secret.
+    if exe == "printenv" and args != ["HARNESS_UNATTENDED"]:
         raise Deny("dumping the environment can leak secrets")
     if exe == "git":
         git_rule(args, ctx)
@@ -818,6 +871,28 @@ def resolve_deny_paths(payload: dict) -> tuple:
     return config_list(payload, DENY_PATHS_KEY) or ()
 
 
+def resolve_branch_prefix(payload: dict) -> Optional[str]:
+    """`git.branch_prefix` from the project config, or None."""
+    cfg = find_config(payload)
+    if not cfg:
+        return None
+    try:
+        with open(cfg, encoding="utf-8") as fh:
+            for line in fh:
+                m = BRANCH_PREFIX_KEY.match(line)
+                if m:
+                    return m.group(1)
+    except OSError:
+        pass
+    return None
+
+
+def is_unattended(payload: dict) -> bool:
+    """Both the variable, which a command typed by the model cannot set for this hook, and a permission mode
+    that never prompts. The variable alone, for example left exported in a terminal, changes nothing."""
+    return os.environ.get("HARNESS_UNATTENDED") == "1" and payload.get("permission_mode") == "dontAsk"
+
+
 def default_gate_check(payload: dict) -> Callable[[str], tuple]:
     """The evidence check from runlog.py; passes everything if that module cannot be loaded."""
     cfg = find_config(payload)
@@ -825,7 +900,7 @@ def default_gate_check(payload: dict) -> Callable[[str], tuple]:
     def check(cwd: str) -> tuple:
         try:
             import runlog
-            return runlog.gates_status(cwd, cfg)
+            return runlog.gates_status(cwd, cfg, is_unattended(payload))
         except Exception as exc:
             return False, "could not check the gate record (%s: %s)" % (type(exc).__name__, exc)
     return check
@@ -833,7 +908,8 @@ def default_gate_check(payload: dict) -> Callable[[str], tuple]:
 
 def decide_full(payload: dict, branch_fn: Callable[[str], Optional[str]] = real_branch,
                 protected: Optional[tuple] = None, deny_paths: Optional[tuple] = None,
-                gate_check: Optional[Callable[[str], tuple]] = None) -> tuple:
+                gate_check: Optional[Callable[[str], tuple]] = None,
+                branch_prefix: Optional[str] = None) -> tuple:
     """Return ("deny", reason), ("ask", reason) or (None, None). A deny always wins over an ask."""
     ctx = None
     tool = payload.get("tool_name", "")
@@ -844,7 +920,9 @@ def decide_full(payload: dict, branch_fn: Callable[[str], Optional[str]] = real_
         if tool == "Bash":
             prot = protected if protected is not None else resolve_protected(payload)
             ctx = Ctx(cwd, branch_fn, prot, deny,
-                      gate_check if gate_check is not None else default_gate_check(payload))
+                      gate_check if gate_check is not None else default_gate_check(payload),
+                      is_unattended(payload),
+                      branch_prefix if branch_prefix is not None else resolve_branch_prefix(payload))
             check_command(str(tin.get("command", "")), ctx)
         elif tool in FILE_TOOLS:
             keys = ["file_path", "notebook_path", "path"] + (["pattern"] if tool == "Glob" else ["glob"])

@@ -8,6 +8,8 @@ argument-hint: <number of an issue labelled harness:feature | what to plan | pat
 
 Task from the user: **$ARGUMENTS**
 
+**Never unattended.** If the first word of the arguments above is `--unattended`, reply in one line that `/harness:plan` is interactive only, because deciding what to build stays with a person, and stop: run no tool and change nothing.
+
 If the task is empty or too vague to plan, ask the user one clarifying question and stop.
 
 You are the planner. You explore, you think, you write a plan and you revise it with the user. You **change nothing** in the project: no edits, no branch, no worktree, no commit, no push, no PR, no issue. The only thing you write is the plan, in step 4, and only after the user says it is ready: a comment on the issue, or a plan file when there is no issue.

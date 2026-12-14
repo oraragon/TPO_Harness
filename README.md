@@ -8,6 +8,8 @@ A Claude Code plugin that lets AI agents take work from an idea to a pull reques
 
 > **Status:** early (v0.1), in pilot use on two private projects. Expect changes.
 
+An **unattended mode**, for runs started by another program, is being built: so far only `/harness:feature` supports it ([design](docs/DESIGN.md#9a-unattended-mode-decided-2026-12-14-being-built)). It does not change interactive use: when you run the skills yourself, you still approve every plan and merge every pull request.
+
 ## Contents
 
 - [Requirements](#requirements)
@@ -15,6 +17,7 @@ A Claude Code plugin that lets AI agents take work from an idea to a pull reques
 - [Quick start](#quick-start)
 - [Skills](#skills)
 - [Issues and labels](#issues-and-labels)
+- [Unattended runs](#unattended-runs)
 - [Project configuration](#project-configuration)
 - [Safety](#safety)
 - [Working on the harness](#working-on-the-harness)
@@ -133,9 +136,11 @@ For a bug: open an issue, label it `harness:bug`, and run `/harness:fix 15`.
 
 Only you can start a skill, and no skill ever merges. In the parameters, `<…>` is required and `[…]` is optional.
 
+`/harness:prd`, `/harness:plan`, `/harness:init` and `/harness:review` are interactive only: given `--unattended` as the first word, they say so and stop.
+
 | Skill | Parameters | Result |
 |---|---|---|
-| [`/harness:init`](#harnessinit) | `[--scaffold] [notes]` | Project configured |
+| [`/harness:init`](#harnessinit) | `[--scaffold] [--headless-profile] [notes]` | Project configured |
 | [`/harness:prd`](#harnessprd) | `<idea \| idea issue number>` | A PRD, as a GitHub issue |
 | [`/harness:plan`](#harnessplan) | `<feature issue number \| task>` | A plan, as an issue comment or a file |
 | [`/harness:feature`](#harnessfeature) | `<feature issue number \| task \| plan file>` | A pull request |
@@ -156,6 +161,7 @@ Checks that a project is ready and proposes its configuration. It reads only, un
 |---|---|
 | none | Check, report and propose the config files. On an already configured project, report what has drifted |
 | `--scaffold` | Also create what is missing (Makefile, test setup, fakes for external services), prove each gate can fail, and open a pull request |
+| `--headless-profile` | Also install the permissions for [unattended runs](#unattended-runs) |
 | free text | Notes about the project |
 
 It stops if there is no GitHub remote, no active `gh` account, no write access, or Issues are disabled. It also offers to create the [labels](#issues-and-labels).
@@ -205,6 +211,8 @@ Builds a feature: plan, your approval, implementation with tests, independent re
 | issue number | An issue labelled `harness:feature`. Uses its plan comment if there is one |
 | free text | A task with no issue |
 | file path | A `.plan.md` file from `/harness:plan` (or an older `.prd.md` file) |
+
+With `--unattended <issue number>` it runs without asking anything: see [unattended runs](#unattended-runs).
 
 When the issue has acceptance criteria, the pull request reports each one as met, not met or waiting for a manual check, and the PRD is saved to `docs/prd/`.
 
@@ -275,6 +283,28 @@ A label says what each issue is, and each skill reads only its own. A script (`s
 - Plan comments are read only from people with write access.
 - `/harness:init` creates the labels.
 
+## Unattended runs
+
+**Early:** only `/harness:feature` runs unattended, and it has been tried only on a throwaway project with a stand-in for GitHub.
+
+From a feature issue that is labelled `agent-ready` and has numbered acceptance criteria (`AC1`, …) it posts its plan on the issue, builds, reviews, runs the gates and opens a pull request, without asking anything. It stops, publishes nothing and says why when the issue is not ready or not clear, when the work does not fit the limits, or when gates or reviewers still object. It creates no issues and never merges.
+
+The permissions for it: `/harness:init --headless-profile` writes `.claude/settings.unattended.json` ([template](templates/settings.unattended.json)), and a run is started like this:
+
+```
+HARNESS_UNATTENDED=1 claude -p "/harness:feature --unattended 12" \
+  --permission-mode dontAsk --settings .claude/settings.unattended.json \
+  --max-budget-usd 5
+```
+
+- `--max-budget-usd` (the amount is an example) caps what one run may spend. A run cut off by it, or by a usage limit, ends with `is_error` in `claude`'s own output and may write no result file: treat a missing result as a failed run.
+- Without `HARNESS_UNATTENDED=1`, `--unattended` stops with a message and does nothing.
+- Nobody can answer a prompt, so whatever the profile and the project's settings do not allow is refused.
+- A `--settings` file is added to the project's settings, and an `ask` rule wins over an `allow` rule. `init` therefore removes `Bash(git push *)` from the `ask` list of a project that gets the profile, and the guard asks before each push instead. In a session without the plugin, such a project no longer asks.
+- With `HARNESS_UNATTENDED=1` and `--permission-mode dontAsk` the guard does not ask: it allows `git push -u origin <branch_prefix>…` and refuses every other push. Gate evidence, protected branches and the rest still apply.
+- Every run will end with a result a program can read: `.claude/worktrees/<slug>.result.json`, also printed between `<!-- harness-result -->` markers ([schema](references/result.schema.json)). Interactive runs write none.
+- The profile is per machine (it holds the plugin's path) and is not committed. It has been tried on a throwaway project, not on a real one.
+
 ## Project configuration
 
 `/harness:init` writes these into your project; commit them.
@@ -293,6 +323,7 @@ The settings you are most likely to change:
 | `gates.test` | Required. Must exit 0 |
 | `gates.lint`, `gates.build`, `gates.typecheck` | Optional. Leave out what you do not have; it is reported as "not configured" |
 | `run` | Optional. A command to try the result; printed in reports, never run |
+| `test_file` | Optional. Runs one test file (its path is added after), for unattended runs; never counts as a gate |
 | `reviewers.project` | Your own reviewer agents, run when matching files change |
 | `limits.max_review_iterations`, `limits.max_minutes` | When a skill gives up |
 | `git.protected_branches` | Branches agents can never commit or push to |
@@ -305,10 +336,12 @@ A guard hook (`scripts/guard.py`) checks every command and file access in config
 - merging or approving pull requests;
 - force pushes, and commits, merges or pushes on protected branches;
 - `rm -rf`, deploy and publish commands, destructive database commands;
-- reading `.env` files or anything in `deny_paths`;
+- reading `.env` files or anything in `deny_paths`, or printing environment variables with `printenv` (except `HARNESS_UNATTENDED`) or with an `env` that runs no command;
 - pushing or opening a pull request before every gate has passed on the latest changes.
 
-**Know its limits.** It is a local safety net against mistakes, not a security boundary: it cannot see what a script does once run, and it does not apply to sessions without the plugin. For a real merge gate, turn on branch protection on GitHub. The harness also cannot limit spending; set that limit in your Anthropic account. To report a way around the guard, see [SECURITY.md](SECURITY.md).
+It also asks you to confirm every `git push`.
+
+**Know its limits.** It is a local safety net against mistakes, not a security boundary: it cannot see what a script does once run, and it does not apply to sessions without the plugin. For a real merge gate, turn on branch protection on GitHub. The harness also does not limit spending: set that limit in your Anthropic account, and for unattended runs with `--max-budget-usd`. To report a way around the guard, see [SECURITY.md](SECURITY.md).
 
 Each run keeps a log of its gate runs, commits, pushes and refusals in `.claude/worktrees/<name>.run.jsonl`.
 
@@ -321,10 +354,10 @@ Open this repository only to change the harness itself.
 | `skills/` | The seven skills |
 | `agents/` | `implementer` and `reviewer` |
 | `hooks/` | Wires the guard and the run log |
-| `scripts/` | `guard.py`, `runlog.py`, `issues.py` |
+| `scripts/` | `guard.py`, `runlog.py`, `issues.py`, `result.py` |
 | `templates/` | Files copied into projects |
 | `references/` | Instructions shared by several skills |
-| `tests/` | Tests of the three scripts |
+| `tests/` | Tests of the scripts and of the permission templates |
 | [`evals/`](evals/README.md) | Regression cases without a model: guard cases from real runs, and the scripts wired together |
 | [`docs/DESIGN.md`](docs/DESIGN.md) | Design decisions, backlog, known limitations, roadmap |
 
@@ -347,7 +380,7 @@ To release a change, raise `version` in `.claude-plugin/plugin.json`. Users who 
 | 2.5 | GitHub issues and labels, `init --scaffold` | Done |
 | 3 | More stacks, GitHub Action trigger, sandbox, evals | Evals: layers 1 and 2 written (no model); layer 3 not started |
 | 4 | Design, security and DevOps agents | Not started |
-| 5 | Orchestrator that works through a backlog ([proposal](docs/DESIGN.md#9a-proposal-autonomous-orchestrator-not-decided)) | Not decided |
+| 5 | Unattended runs driven by an outside orchestrator, auto-merge into `development` only ([design](docs/DESIGN.md#9a-unattended-mode-decided-2026-12-14-being-built)) | Being built |
 
 ## License
 

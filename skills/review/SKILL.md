@@ -8,6 +8,8 @@ argument-hint: [pull request number or URL] [--gates] [--all]
 
 Arguments from the user: **$ARGUMENTS**
 
+**Never unattended.** If the first word of the arguments above is `--unattended`, reply in one line that `/harness:review` is interactive only, because deciding what to build stays with a person, and stop: run no tool and change nothing.
+
 What to review:
 
 - A pull request number or URL: that pull request.

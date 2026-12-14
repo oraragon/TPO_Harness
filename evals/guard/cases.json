@@ -89,5 +89,112 @@
     "expect": "deny",
     "reason_contains": ".env",
     "source": "real audit, live-site project, 2026-12-10: refused. Kept refused on purpose (decided 2026-12-11): the guard cannot tell a name-only query from one that shows contents"
+  },
+  {
+    "id": "unattended-switch-check",
+    "command": "printenv HARNESS_UNATTENDED",
+    "branch": "feature/x",
+    "expect": "allow",
+    "source": "issue #3, 2026-12-14: the one variable the unattended switch reads; it is not a secret"
+  },
+  {
+    "id": "printenv-other-variable",
+    "command": "printenv GH_TOKEN",
+    "branch": "feature/x",
+    "expect": "deny",
+    "reason_contains": "environment",
+    "source": "issue #3, 2026-12-14: the exception for the unattended switch covers one variable only"
+  },
+  {
+    "id": "printenv-switch-and-more",
+    "command": "printenv HARNESS_UNATTENDED GH_TOKEN",
+    "branch": "feature/x",
+    "expect": "deny",
+    "reason_contains": "environment",
+    "source": "issue #3, 2026-12-14: a second name must not ride on the allowed one"
+  },
+  {
+    "id": "env-null-dump",
+    "command": "env -0",
+    "branch": "feature/x",
+    "expect": "deny",
+    "reason_contains": "environment",
+    "source": "found 2026-12-14 while testing the printenv exception of issue #3: env with no command was allowed once it had an option or a redirect"
+  },
+  {
+    "id": "env-redirected-dump",
+    "command": "env > env.txt",
+    "branch": "feature/x",
+    "expect": "deny",
+    "reason_contains": "environment",
+    "source": "found 2026-12-14 while testing the printenv exception of issue #3: env with no command was allowed once it had an option or a redirect"
+  },
+  {
+    "id": "env-wraps-a-command",
+    "command": "env FOO=1 make test",
+    "branch": "feature/x",
+    "expect": "allow",
+    "source": "the guard fix for env dumps (2026-12-14) must not refuse env used to run a command"
+  },
+  {
+    "id": "interactive-push-asks",
+    "command": "git push -u origin harness/12-x",
+    "branch": "harness/12-x",
+    "expect": "ask",
+    "source": "issue #4, 2026-12-14: an opted-in project has no ask rule for push, so the guard asks"
+  },
+  {
+    "id": "unattended-push-prefix-branch",
+    "command": "git push -u origin harness/12-x",
+    "branch": "harness/12-x",
+    "expect": "allow",
+    "unattended": true,
+    "source": "issue #4, 2026-12-14: the one push an unattended run makes"
+  },
+  {
+    "id": "unattended-push-without-gates",
+    "command": "git push -u origin harness/12-x",
+    "branch": "harness/12-x",
+    "expect": "deny",
+    "reason_contains": "gates are not verified",
+    "unattended": true,
+    "gates": false,
+    "source": "issue #4, 2026-12-14: what the headless profile must not loosen"
+  },
+  {
+    "id": "unattended-push-protected",
+    "command": "git push -u origin main",
+    "branch": "harness/12-x",
+    "expect": "deny",
+    "reason_contains": "protected",
+    "unattended": true,
+    "source": "issue #4, 2026-12-14: what the headless profile must not loosen"
+  },
+  {
+    "id": "unattended-push-other-branch",
+    "command": "git push -u origin harness/12-x other",
+    "branch": "harness/12-x",
+    "expect": "deny",
+    "reason_contains": "unattended",
+    "unattended": true,
+    "source": "issue #4, 2026-12-14: what the headless profile must not loosen"
+  },
+  {
+    "id": "unattended-pr-merge",
+    "command": "gh pr merge 5 --auto",
+    "branch": "harness/12-x",
+    "expect": "deny",
+    "reason_contains": "human",
+    "unattended": true,
+    "source": "issue #4, 2026-12-14: what the headless profile must not loosen"
+  },
+  {
+    "id": "unattended-agent-ready",
+    "command": "gh issue edit 12 --add-label agent-ready",
+    "branch": "harness/12-x",
+    "expect": "deny",
+    "reason_contains": "agent-ready",
+    "unattended": true,
+    "source": "issue #4, 2026-12-14: what the headless profile must not loosen"
   }
 ]

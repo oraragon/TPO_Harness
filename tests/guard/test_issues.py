@@ -85,6 +85,23 @@ class PlanTest(unittest.TestCase):
         self.assertTrue(plan.endswith("new"))
 
 
+class CriteriaTest(unittest.TestCase):
+    """An unattended run needs numbered acceptance criteria; the script finds them, not the model."""
+
+    def test_numbered_criteria_are_listed_once_in_order(self):
+        for body in ("## Acceptance criteria\n- AC1: a\n- AC2: b (see AC1)",
+                     "1. **AC1.** a\n2. **AC2** b", "* **AC1** a\n\n**AC2:** b", "- [ ] AC1 a\n- [x] AC2 b",
+                     "### AC1\ntext\n### AC2\ntext", "| AC1 | a |\n| AC2 | b |", "AC1) a\r\nAC2) b"):
+            with self.subTest(body=body):
+                self.assertEqual(issues.criteria(body), ["AC1", "AC2"])
+
+    def test_a_mention_in_prose_is_not_a_criterion(self):
+        for body in ("", None, "Add a button. It should satisfy AC1 of the other issue.",
+                     "## Acceptance criteria\n- the button works", "- ACME1 is the customer"):
+            with self.subTest(body=body):
+                self.assertEqual(issues.criteria(body), [])
+
+
 class LabelsTest(unittest.TestCase):
     def test_creates_only_the_missing_ones(self):
         calls = []

@@ -8,6 +8,8 @@ argument-hint: <idea or problem to describe | number of an issue labelled harnes
 
 Idea from the user: **$ARGUMENTS**
 
+**Never unattended.** If the first word of the arguments above is `--unattended`, reply in one line that `/harness:prd` is interactive only, because deciding what to build stays with a person, and stop: run no tool and change nothing.
+
 If the idea is empty, ask the user what problem they want to solve and stop.
 
 You are the product writer. You turn an idea into a document that says **what** is needed and **why**, and how anyone can tell it is done. How to build it belongs to `/harness:plan`. You **change nothing** in the project: no edits, no branch, no worktree, no commit, no push, no PR. The only thing you create is the PRD issue, in step 4, and only after the user approves the PRD.

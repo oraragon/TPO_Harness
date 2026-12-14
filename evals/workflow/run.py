@@ -61,6 +61,7 @@ limits:
   max_minutes: 45
 git:
   base_branch: main
+  branch_prefix: feat/
   protected_branches: [main]
 guard:
   deny_paths: []
@@ -93,10 +94,12 @@ class Project:
     def close(self):
         self.tmp.cleanup()
 
-    def guard(self, command, cwd=None):
+    def guard(self, command, cwd=None, unattended=False, mode=None):
         """Run guard.py as the PreToolUse hook; return the decision it printed ('' = allowed)."""
-        payload = json.dumps({"tool_name": "Bash", "cwd": cwd or self.wt, "tool_input": {"command": command}})
-        done = script("guard.py", payload, env={"CLAUDE_PROJECT_DIR": self.root})
+        payload = json.dumps({"tool_name": "Bash", "cwd": cwd or self.wt, "tool_input": {"command": command},
+                              "permission_mode": mode or ("dontAsk" if unattended else "default")})
+        done = script("guard.py", payload, env={"CLAUDE_PROJECT_DIR": self.root,
+                                                "HARNESS_UNATTENDED": "1" if unattended else ""})
         check(done.returncode == 0, "guard.py exited %d: %s" % (done.returncode, done.stderr))
         if not done.stdout.strip():
             return "", ""
@@ -131,8 +134,8 @@ cat "$FAKE_GH_JSON"
 T1, T2 = "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"
 
 
-def issue_json(labels, edited=None, events=()):
-    issue = {"number": 7, "title": "A title", "body": "THE ISSUE BODY", "state": "OPEN", "url": "u",
+def issue_json(labels, edited=None, events=(), body="THE ISSUE BODY"):
+    issue = {"number": 7, "title": "A title", "body": body, "state": "OPEN", "url": "u",
              "lastEditedAt": edited, "labels": {"nodes": [{"name": n} for n in labels]},
              "comments": {"nodes": []}, "timelineItems": {"nodes": list(events)}}
     return json.dumps({"data": {"repository": {"issue": issue}}})
@@ -197,7 +200,7 @@ def push_needs_gate_evidence_from_the_hook_log(p):
     kind, reason = p.guard(push)
     check(kind == "deny", "a failing gate must not allow a push")
     p.gate_ran(0)
-    check(p.guard(push) == ("", ""), "a passing gate after the failure must allow the push: %r" % (p.guard(push),))
+    check(p.guard(push)[0] == "ask", "a passing gate must leave only the confirmation: %r" % (p.guard(push),))
     later = time.time() + 30
     os.utime(os.path.join(p.wt, "b.txt"), (later, later))
     kind, reason = p.guard(push)
@@ -293,6 +296,147 @@ def skills_and_agents_point_to_files_that_exist():
             count += 1
             check(os.path.exists(os.path.join(ROOT, rel)), "%s refers to %s, which does not exist" % (name, rel))
     check(count > 0, "no plugin paths found at all; the pattern is probably wrong")
+
+
+INTERACTIVE_ONLY = ("init", "plan", "prd", "review")
+REFUSAL = "**Never unattended.** If the first word of the arguments above is `--unattended`"
+
+
+@scenario
+@with_project
+def unattended_switch_needs_the_flag_and_the_variable(p):
+    """The shared rules ask for both, and the guard lets the skills read that one variable only."""
+    with open(os.path.join(ROOT, "references", "unattended.md"), encoding="utf-8") as fh:
+        rules = fh.read()
+    check("only when **both**" in rules, "references/unattended.md must require both the flag and the variable")
+    check("The variable without the flag" in rules and "exactly as it does without unattended mode" in rules,
+          "references/unattended.md must say that the variable alone changes nothing")
+    check("The flag without the variable" in rules and "stop" in rules.split("The flag without the variable")[1][:200],
+          "references/unattended.md must say that the flag alone stops the run")
+    command = "printenv HARNESS_UNATTENDED"
+    check("`%s`" % command in rules, "the rules must name the command %r" % command)
+    check(p.guard(command) == ("", ""), "the guard must allow the switch check: %r" % (p.guard(command),))
+    for other in ("printenv", "printenv HOME", command + " GH_TOKEN"):
+        check(p.guard(other)[0] == "deny", "%r must stay denied" % other)
+
+
+@scenario
+def skills_that_decide_what_to_build_refuse_unattended():
+    """prd, plan, init and review stop on --unattended before their first step; no other skill has that rule."""
+    for name, text in skill_texts():
+        head = re.split(r"^## ", text, flags=re.M)[0]
+        if name in INTERACTIVE_ONLY:
+            check(REFUSAL in head, "skills/%s does not refuse --unattended before its steps" % name)
+            line = next(x for x in head.splitlines() if REFUSAL in x)
+            for part in ("one line", "stop", "run no tool", "change nothing"):
+                check(part in line, "skills/%s: the refusal must say %r" % (name, part))
+        else:
+            check(REFUSAL not in text, "skills/%s must not refuse unattended mode" % name)
+
+
+@scenario
+@with_project
+def unattended_push_is_silent_only_for_the_agents_own_branch(p):
+    """Headless, no one can answer: the guard stays out of the way for prefix branches and denies the rest."""
+    push = "git push -u origin feat/foo"
+    check(p.guard(push, unattended=True)[0] == "deny", "unattended pushes need gate evidence too")
+    why = p.guard(push, unattended=True)[1]
+    check("exactly as written" in why and "out=$(" not in why, "the refusal must not suggest a form the "
+          "profile refuses: %r" % why)
+    check("out=$(" in p.guard(push)[1], "interactive sessions keep the form that reports the exit code")
+    p.gate_ran(0)
+    check(p.guard(push, unattended=True) == ("", ""), "refused: %r" % (p.guard(push, unattended=True),))
+    check(p.guard(push)[0] == "ask", "without the variable the push must ask")
+    check(p.guard(push, mode="dontAsk")[0] == "ask", "permission mode alone must not switch it on")
+    for command in ("git push", "git push -u origin other/x", "git push -u origin feat/foo other"):
+        check(p.guard(command, unattended=True)[0] == "deny", "%r must be denied" % command)
+
+
+def write_result(cwd, data):
+    """Run result.py as an unattended run does; return (exit code, what was written or None)."""
+    draft = os.path.join(cwd, "result.draft.json")
+    with open(draft, "w") as fh:
+        json.dump(data, fh)
+    done = subprocess.run([sys.executable, os.path.join(SCRIPTS, "result.py"), "write", draft], cwd=cwd,
+                          capture_output=True, text=True, timeout=60,
+                          env=dict({k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"},
+                                   HARNESS_UNATTENDED="1"))
+    out = done.stdout.split("<!-- harness-result -->")
+    return done.returncode, json.loads(out[1]) if len(out) == 3 else None
+
+
+def result_of(status, reason, **fields):
+    data = {"skill": "feature", "issue": 7, "status": status, "reason": reason, "pr_url": None, "branch": None,
+            "worktree": None, "gates": {}, "iterations": 0, "minutes": 0, "acceptance": {}, "blockers": [],
+            "followups": [], "approval": None, "run_log": None}
+    data.update(fields)
+    return data
+
+
+@scenario
+@with_project
+def unattended_feature_refuses_an_issue_that_is_not_ready(p):
+    """Without a fresh agent-ready the script gives no text, and the refusal is recorded without a branch."""
+    ready = {"__typename": "LabeledEvent", "createdAt": T1, "label": {"name": "agent-ready"}}
+    args = ("read", "7", "--skill", "feature", "--require-ready")
+    for answer in (issue_json(["harness:feature"]),
+                   issue_json(["harness:feature", "agent-ready"], edited=T2, events=[ready])):
+        done = issues_cli(answer, *args)
+        check(done.returncode == 2 and "THE ISSUE BODY" not in done.stdout + done.stderr, "must be refused")
+    done = issues_cli(json.dumps({"data": {}}), "read", "add a button", "--skill", "feature")
+    check(done.returncode != 0, "free text is not an issue number")
+    code, written = write_result(p.root, result_of("refused", "not-ready"))
+    check(code == 0 and written["status"] == "refused", "a refusal must leave a result")
+    check(os.path.isfile(os.path.join(p.root, ".claude", "worktrees", "issue-7.result.json")), "no result file")
+
+
+@scenario
+def unattended_feature_finds_the_criteria_of_an_issue():
+    """issues.py lists the numbered criteria, so a body without them is visible before any branch."""
+    args = ("read", "7", "--skill", "feature")
+    done = issues_cli(issue_json(["harness:feature"], body="## Criteria\n- AC1: a\n- AC2: b"), *args)
+    check(json.loads(done.stdout)["criteria"] == ["AC1", "AC2"], "criteria not listed: %s" % done.stdout)
+    done = issues_cli(issue_json(["harness:feature"], body="make it nicer"), *args)
+    check(json.loads(done.stdout)["criteria"] == [], "a body without criteria must give an empty list")
+
+
+@scenario
+@with_project
+def unattended_feature_stops_without_publishing(p):
+    """Red gates, a limit or a blocker: no push, no PR, the worktree stays and the result says why."""
+    p.gate_ran(1)
+    for command in ("git push -u origin feat/foo", "gh pr create --base main --title t"):
+        check(p.guard(command, unattended=True)[0] == "deny", "%r must be denied with red gates" % command)
+    where = {"branch": "feat/foo", "worktree": ".claude/worktrees/foo"}
+    for status, reason, extra in (("failed", "gates-red", {"gates": {"test": "failed"}}),
+                                  ("needs-human", "limit-iterations", {}), ("needs-human", "limit-minutes", {}),
+                                  ("needs-human", "blockers", {"blockers": ["reviewer: wrong total"]})):
+        code, written = write_result(p.wt, result_of(status, reason, **dict(where, **extra)))
+        check(code == 0 and written["reason"] == reason, "%s/%s was not accepted" % (status, reason))
+    claimed = result_of("pr_opened", None, pr_url="u", blockers=["x"], gates=dict.fromkeys(
+        ("test", "lint", "build", "typecheck"), "passed"), **where)
+    check(write_result(p.wt, claimed)[0] == 2, "a PR with open blockers is not a success")
+    check(os.path.isdir(p.wt), "the worktree must stay")
+
+
+@scenario
+@with_project
+def unattended_run_creates_no_issues(p):
+    """Follow-ups are drafts in the result: the guard refuses to create the issue itself."""
+    create = "gh issue create --title t --body b --label harness:bug"
+    check(p.guard(create, unattended=True)[0] == "deny", "unattended, an issue must not be created")
+    check(p.guard(create, cwd=p.root) == ("", ""), "interactive runs create the issues the user approves")
+
+
+@scenario
+def feature_skill_reads_the_unattended_rules_only_when_the_mode_is_on():
+    """Without both conditions the skill says nothing else about the mode, so interactive use is unchanged."""
+    text = dict(skill_texts())["feature"]
+    head = re.split(r"^## ", text, flags=re.M)[0]
+    for part in ("--unattended", "printenv HARNESS_UNATTENDED", "references/unattended.md",
+                 "references/unattended-feature.md", "does not print `1`, stop",
+                 "Without the flag"):
+        check(part in head, "skills/feature must say %r before its steps" % part)
 
 
 def run_all(selected=None):

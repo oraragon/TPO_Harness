@@ -306,6 +306,19 @@ class TestOptionalGates(unittest.TestCase):
         self.assertEqual(runlog.gates_status(p.wt, p.cfg), (True, ""))
 
 
+class TestOneTestFile(unittest.TestCase):
+    """`test_file` runs part of the tests, so it is never evidence for a gate."""
+
+    def test_it_is_not_a_gate(self):
+        with tempfile.TemporaryDirectory() as d:
+            cfg = os.path.join(d, "config.yaml")
+            with open(cfg, "w") as fh:
+                fh.write("gates:\n  test: npm test\ntest_file: npm test --\n")
+            gates = runlog.config_gates(cfg)
+            self.assertEqual(gates, {"test": "npm test"})
+            self.assertEqual(runlog.classify("npm test -- src/a.test.ts", gates), [])
+
+
 class TestGuardRule(unittest.TestCase):
     def setUp(self):
         self.p = Project()
@@ -324,14 +337,15 @@ class TestGuardRule(unittest.TestCase):
     def test_push_and_pr_pass_with_evidence(self):
         self.p.pass_all()
         for c in ("git push -u origin feat/foo", "gh pr create --base main --title t"):
-            self.assertEqual(self.decide(c), (None, None), c)
+            # nothing refused: a push still asks, as every push does
+            self.assertEqual(self.decide(c)[0], "ask" if c.startswith("git push") else None, c)
 
     def test_dry_run_and_other_git_commands_are_not_checked(self):
         for c in ("git push --dry-run origin feat/foo", "git status", "git commit -m x", "gh pr view 3"):
-            self.assertEqual(self.decide(c), (None, None), c)
+            self.assertNotEqual(self.decide(c)[0], "deny", c)
 
     def test_main_checkout_is_not_checked(self):
-        self.assertEqual(self.decide("git push -u origin feat/foo", cwd=self.p.root), (None, None))
+        self.assertEqual(self.decide("git push -u origin feat/foo", cwd=self.p.root)[0], "ask")
 
     def test_git_dash_C_into_the_worktree_is_checked_from_the_main_checkout(self):
         cmd = "git -C %s push -u origin feat/foo" % self.p.wt
@@ -339,7 +353,7 @@ class TestGuardRule(unittest.TestCase):
         self.assertEqual(kind, "deny")
         self.assertIn("gates are not verified", why)
         self.p.pass_all()
-        self.assertEqual(self.decide(cmd, cwd=self.p.root), (None, None))
+        self.assertEqual(self.decide(cmd, cwd=self.p.root)[0], "ask")
 
     def test_protected_push_is_still_denied_first(self):
         kind, why = self.decide("git push origin main")

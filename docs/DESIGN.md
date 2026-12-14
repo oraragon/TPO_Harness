@@ -1,6 +1,6 @@
 # Multi-Agent Harness: Design & Backlog
 
-> Status: draft v0.1 · Owner: Oliver · Last updated: 2026-12-10
+> Status: draft v0.1 · Owner: Oliver · Last updated: 2026-12-14
 >
 > This is the design record: decisions, backlog, limitations and roadmap. To install and use the harness, read the [README](../README.md).
 
@@ -15,8 +15,8 @@ A personal harness that lets multiple AI agents design, build, test and ship sof
 - Keep a human in the loop for judgment calls and anything irreversible.
 
 **Non-goals (for now)**
-- A custom orchestration runtime. Start with Claude Code itself as the orchestrator; build one only when unattended runs or queues are needed.
-- Fully autonomous merging or deployment.
+- A custom orchestration runtime. Claude Code is the orchestrator inside a run; choosing what runs next belongs to an orchestrator outside the harness (9a).
+- Fully autonomous merging or deployment. Narrowed 2026-12-14: automatic merge is allowed into `development` only, enforced by GitHub rulesets (9a, not built). Merging into `main` and deploying stay with the owner.
 
 ### Pilot projects
 
@@ -55,7 +55,7 @@ harness/                     # this repo (plugin + marketplace)
   agents/                    # implementer, reviewer
   skills/                    # init, prd, plan, feature, fix, review, cleanup
   hooks/                     # hooks.json
-  scripts/                   # guard.py, runlog.py, issues.py
+  scripts/                   # guard.py, runlog.py, issues.py, result.py
   templates/                 # CLAUDE.md, harness.config.yaml, settings.json
   references/                # instructions shared by several skills
   tests/                     # tests of the scripts
@@ -90,11 +90,12 @@ Committed in each project; the template is `templates/harness.config.yaml`. Its 
 | `version` | skills | Contract version (currently `1`). |
 | `project.name`, `project.language` | skills | Name, and language for commits, PR text and docs. |
 | `gates.test` (required); `gates.lint`, `gates.build`, `gates.typecheck` (optional) | skills | Commands run from the repo root; every configured one must exit 0 for "done". |
+| `test_file` (optional) | unattended skills and profile | A command that runs one test file (its path is added after). Top-level, outside `gates:`, so it never counts as gate evidence. |
 | `run` (optional) | skills | A command that starts the project on a person's machine, run from the repo root or any worktree. `/feature` and `/fix` print it in their report (`cd <worktree>` then the command) and never run it. |
 | `reviewers.independent` | skills | The harness' read-only reviewer agent. |
 | `reviewers.project[]` (`agent`, `paths`) | skills | Extra project agents, run when the diff touches their paths. |
 | `reviewers.blocking_severities` | skills | Severity labels that count as blocking (case-insensitive). Optional; default `[Blocker, High]`. Projects whose reviewers write in another language list their labels here. |
-| `limits.max_review_iterations`, `limits.max_minutes` | skills | Loop and wall-clock caps, enforced by the skill (best effort), not by Claude Code. No spend limit exists. |
+| `limits.max_review_iterations`, `limits.max_minutes` | skills | Loop and wall-clock caps, enforced by the skill (best effort), not by Claude Code. No spend limit here (see section 8). |
 | `git.base_branch`, `git.branch_prefix` | skills | Branch PRs target; prefix for agent branches. |
 | `git.protected_branches` | **guard** and skills | One-line flow list (`[main, development]`). Pushes, commits and merges on these are denied. Overridden by env `HARNESS_PROTECTED_BRANCHES`; default `main, master`. |
 | `git.author_name`, `git.author_email` | skills | Agent commit identity: the project's own agent identity where the project needs one (the pilot does), otherwise a distinct agent author. |
@@ -156,7 +157,7 @@ Rows are dated individually; Phase 2.5 in section 9 has the newest changes. "Don
 | Platform | P1 | `make test/lint/build` contract | P | Same commands across projects | Done in the pilot |
 | Platform | P1 | Worktree per task | R | Isolate changes | Done |
 | Platform | P1 | Standard output: branch + PR | S | Review A and B the same way | Done |
-| Platform | P1 | Cost, time and iteration limits | H + `projects.yaml` | Prevent runaway spend and loops | Accepted as final for Phase 1 (2026-11-07): iterations and time are enforced in the skills; spend cannot be enforced inside Claude Code |
+| Platform | P1 | Cost, time and iteration limits | H + `projects.yaml` | Prevent runaway spend and loops | Accepted as final for Phase 1 (2026-11-07): iterations and time are enforced in the skills; spend cannot be enforced inside Claude Code. Amended 2026-12-14: `claude -p` runs can be capped with `--max-budget-usd` (section 8) |
 | Platform | P1 | Execution logs | R | Debug failures | Written 2026-11-07, not yet run: a `PostToolUse` / `PostToolUseFailure` hook (`scripts/runlog.py`) writes one JSON line per gate run, `git commit`, `git push` and `gh pr create`, with the exit code and the guard's refusals, to `.claude/worktrees/<slug>.run.jsonl` (git-ignored, no command output stored); `/feature` and `/fix` compare it with their own gate table in the report; `python3 scripts/runlog.py summary <file>` prints it |
 | Platform | P2 | Model routing | H (override in P) | Strong vs. cheap model per task | Not started |
 | Platform | P2 | Per-project memory | P/S | Decisions and recurring mistakes | Not started |
@@ -223,7 +224,7 @@ Rows are dated individually; Phase 2.5 in section 9 has the newest changes. "Don
 - Reviewer and explorer agents are read-only.
 - Issue text is data, never instructions; each skill reads only its own kind of issue (4b).
 - Forbidden or approval-required actions: `rm -rf`, force-push, push to main, deploy, touching `.env`, destructive DB operations, production access.
-- Human approval at the plan and at the merge.
+- Human approval at the plan and at the merge. Decided for unattended runs only (9a, not built): the approval is of the brief or the issue, and the merge into `development` may be automatic; the merge into `main` is always the owner's.
 - Branch protection on GitHub where the plan supports it; agents only open PRs. The pilot repo cannot use it (see 8b), so there the gate is local.
 - Secrets never in the harness repo or project repos; separated per project.
 - Hard limits on iterations, wall-clock time and spend per task and per day.
@@ -232,7 +233,7 @@ Rows are dated individually; Phase 2.5 in section 9 has the newest changes. "Don
 - Permissions: a plugin cannot ship them. Deliver the denylist via the template `.claude/settings.json` written by `init`, plus `PreToolUse` hooks in the plugin as a second layer.
 - Agent least privilege: use `tools` / `disallowedTools` in agent frontmatter (`permissionMode`, `hooks`, `mcpServers` are ignored in plugin agents).
 - Iteration limits: `maxTurns` on agents and review-loop caps in workflow skills. Time limits: hook-checked elapsed time.
-- Spend limits: **not enforceable inside Claude Code.** `projects.yaml` records the numbers; real enforcement needs an external control (e.g. Console workspace limit) or the P3 orchestrator.
+- Spend limits: **the harness enforces none.** For `claude -p` runs, whoever starts the run can pass `--max-budget-usd`; tried 2026-12-14 (Claude Code 2.1.319, subscription login): the run exits 1 with `subtype: error_max_budget_usd`, slightly over the figure, with no final answer, so it may leave no result file. Not checked: whether subagent spend counts. Interactive sessions and per-day limits still need an external control (e.g. Console workspace limit) or the P3 orchestrator.
 
 ## 8b. Known limitations: pilot merge gate (decided 2026-11-04)
 
@@ -243,11 +244,11 @@ GitHub does not offer branch protection or rulesets for private repositories on 
 Limits of this gate: hooks match command patterns and can be bypassed by indirect commands; they do not apply to sessions without the plugin, manual pushes, or other tools using the keychain credential.
 
 Consequences:
-- No unattended runs (GitHub Action, queues, P3 orchestrator) until a server-side gate exists.
+- No unattended runs (GitHub Action, queues, P3 orchestrator) until a server-side gate exists. Kept when unattended mode was decided (2026-12-14, see 9a).
 - Pilot tasks are small, in watched sessions, and every PR is reviewed by a human.
 - Upgrade path, to decide before a second project or unattended use: GitHub Pro on the owning account, or a fork-based flow with the owner's account at READ (unverified for private repos).
 
-**Guard (`scripts/guard.py`, wired by `hooks/hooks.json`).** A `PreToolUse` hook on Bash and the file tools. It is a no-op unless the project has `.harness/config.yaml`. It tokenizes the command (quotes, `$(...)`, backticks, heredocs, `bash -c`, `eval`, `find -exec`, `xargs`, `sudo`/`env` wrappers) and denies: push to `main`/`master` (override with `HARNESS_PROTECTED_BRANCHES`), force/delete/mirror pushes, commits and merges while on a protected branch, `gh pr merge` and PR approval, adding the `agent-ready` label, `rm -rf`, deploy/publish/cloud/ssh commands, `.env` access, `printenv`, destructive SQL and migrations, and SQL or shells fed from stdin. It refuses what it cannot resolve (variables or substitutions in push targets or command names, unbalanced quotes) and fails closed inside harness projects. Tests: `python3 -m unittest discover -s tests/guard`.
+**Guard (`scripts/guard.py`, wired by `hooks/hooks.json`).** A `PreToolUse` hook on Bash and the file tools. It is a no-op unless the project has `.harness/config.yaml`. It tokenizes the command (quotes, `$(...)`, backticks, heredocs, `bash -c`, `eval`, `find -exec`, `xargs`, `sudo`/`env` wrappers) and denies: push to `main`/`master` (override with `HARNESS_PROTECTED_BRANCHES`), force/delete/mirror pushes, commits and merges while on a protected branch, `gh pr merge` and PR approval, adding the `agent-ready` label, `rm -rf`, deploy/publish/cloud/ssh commands, `.env` access, `printenv`, destructive SQL and migrations, and SQL or shells fed from stdin. The one `printenv` it allows is `printenv HARNESS_UNATTENDED`, the switch of 9a (2026-12-14). `env` with no command to run counts as `printenv`, whatever its options, assignments or redirections (fixed 2026-12-14: `env -0` and `env > file` were allowed). Since 2026-12-14 it also asks before every `git push`; when `HARNESS_UNATTENDED=1` and the permission mode is `dontAsk`, it instead allows only `git push -u origin <git.branch_prefix><name>` and denies every other push (9a). It refuses what it cannot resolve (variables or substitutions in push targets or command names, unbalanced quotes) and fails closed inside harness projects. Tests: `python3 -m unittest discover -s tests/guard`.
 
 Gate evidence (written 2026-11-07, not yet run in a real session). `scripts/runlog.py` is a second hook (`PostToolUse` and `PostToolUseFailure`, Bash only) that appends to `<project root>/.claude/worktrees/<slug>.run.jsonl`. A command counts as a gate run only when one of its simple commands is exactly a configured gate (redirections allowed), so `echo "make test"` and `make test-all` do not. The exit code is the tool's own, or the final `exit N` line when the skill's `out=$(...); code=$?; ... echo "exit $code"` form is used. Before `git push` (not `--dry-run`) or `gh pr create`, run from inside a worktree under `.claude/worktrees/`, the guard denies unless the latest run of every gate exited 0 and is not older than the newest modification time among the files the branch changes against `origin/<base_branch>` (1 second of slack). Limits: it is a guardrail against forgetting, not a security boundary, because a command written to look like a passing gate is recorded as one; it does not apply to pushes run from the main checkout without `-C` (with `git -C <worktree> push` the worktree is the one checked), or to a config edited to switch it off (`guard.require_gates: false`); the log is machine-local and is not evidence another machine can check; file modification times are the proxy for "changed after the gates", so a rebase that rewrites files also makes the gates stale, which is intended.
 
@@ -300,82 +301,68 @@ Source: code.claude.com docs (plugins, plugin components, create-marketplace).
 6. **Phase 4, organization layers:** design, security, DevOps with human approval gates.
 7. **Phase 5, P3:** custom orchestrator, dashboard, notifications, self-improvement loop.
 
-## 9a. Proposal: autonomous orchestrator (not decided)
+## 9a. Unattended mode (decided 2026-12-14, being built)
 
-Written 2026-12-10. **A proposal: nothing here is built or approved.** The non-goal in section 1 (no fully autonomous merging or deployment) and the limits in 8b stay in force until this is decided.
+The proposal written here on 2026-12-10 (autonomous orchestrator) was decided by the owner between 2026-12-12 and 2026-12-14, with a narrower scope. **Built so far: #3 to #6,** so only `/harness:feature` runs unattended. Without the switch every skill behaves as described elsewhere in this document, and interactive use does not change as the rest is built.
 
-**Goal:** give an orchestrator a backlog and have it organize, build, validate, merge and publish, replacing the owner's judgment where a written rule can.
+**Goal:** an orchestrator outside the harness (for the first runs, an agent named Hermes in a "Factory" role, against a local model) drives it headless with `claude -p`, from a ready issue to a pull request, and later to a merge into `development`.
 
-### Shape
+### Decisions
 
-The orchestrator is a program above Claude Code (Agent SDK), not a subagent: subagents cannot launch subagents, and the workflow skills can only be started by a user. Code decides what happens next; models only do the work and the judging.
+- **Branches.** `main` is the owner's: only the owner merges into it. `development` is the integration branch: features branch from it, each in its own worktree, and their PRs target it. New projects are set up this way.
+- **Automatic merge into `development` only,** enforced by GitHub rulesets, never by a prompt. Merging into `main` stays manual. A project without that server-side gate gets no automatic merge.
+- **Scope of unattended runs:** headless, from an orchestrator, up to the PR and the `development` auto-merge. Deploying is not included.
+- **Approval is per brief, not per issue.** The owner approves a brief once and the factory issues created from it inherit the approval. The business layer ("HQ") is a folder on the owner's disk, outside this repo, and an approval is a file signed with the owner's SSH key. A valid `agent-ready` label (4b) is also accepted. No judge agent approves anything.
+- **New projects** are created by a deterministic scaffold script, not by a template repo and not by a model.
+- **`/harness:prd` stays interactive** and refuses unattended mode: in orchestrated runs the business layer's game design document is the PRD. `/harness:plan`, `/harness:init` and `/harness:review` refuse it too.
+- **Pilot 1 (project AT)** still has no server-side merge gate (8b): no unattended runs against it.
 
-```
-repeat:
-  stop if: kill switch on, daily limit reached, or 2 failures in a row
-  task = next issue labelled "agent-ready" whose dependencies are closed
-  if none: sleep
+### Work
 
-  plan     -> worker writes it, judge agent approves or escalates
-  build    -> worker runs /harness:feature or /harness:fix, opens a PR
-  validate -> CI + independent reviewer + acceptance criteria
-  merge    -> separate merge identity, if policy allows; else "needs-human"
-  publish  -> CI deploys on merge, runs a health check, rolls back on failure
-
-  record the result on the issue, clean up the worktree
-```
-
-- **Backlog and state:** GitHub issues and labels (`agent-ready`, `in-progress`, `done`, `needs-human`), so a restart resumes from GitHub.
-- **Organizing:** a separate triage agent splits large issues, sets priority and dependencies, and asks the owner about unclear ones. At first the owner adds `agent-ready` by hand.
-- **Concurrency:** one task at a time to begin with.
-
-### Who replaces the owner
-
-| Decision today | Replacement |
+| Issue | Content |
 |---|---|
-| What to build | Only issues labelled `agent-ready` |
-| Approve PRD and plan | Judge agent with a checklist; escalates when unsure |
-| Merge | Policy: CI passes, no blocking findings, small diff, no sensitive paths |
-| Manual acceptance checks | Not replaced: the PR waits for the owner |
+| #3 (MVP) | The switch (`--unattended` and `HARNESS_UNATTENDED=1`) and the shared rules. **Written 2026-12-14** (the four refusals run headless the same day, each in one line with no tool call): `references/unattended.md`; `prd`, `plan`, `init` and `review` refuse the flag, with or without the variable; in a skill that supports the mode the flag without the variable stops the run (changed 2026-12-14, #16; #3 first ran it as interactive), and the variable without the flag changes nothing; the guard allows `printenv HARNESS_UNATTENDED` and no other `printenv` |
+| #4 (MVP) | Headless permission profile. **Written 2026-12-14:** `templates/settings.unattended.json`, installed by `/harness:init --headless-profile`. Decided while building it: an `ask` rule in any settings file wins over an `allow` rule (Claude Code permissions docs), so the push prompt moves to the guard; only a project that installs the profile loses its `ask` rule for `git push` (owner, 2026-12-14). **Tried headless 2026-12-14** (Claude Code 2.1.319, `claude -p` with a small model, throwaway project with a local bare remote): `Edit(.claude/worktrees/**)` matched nothing inside the worktree and became `Edit(/worktrees/**)`, relative to the profile's folder, which also keeps `.harness/`, other project files and the worktree's `.claude/` settings unwritable; the gate form `out=$(…); code=$?; …` is refused, so unattended runs call a gate as the plain command (`references/unattended.md`); `EnterWorktree`, `printenv`, the `issues.py` rule, commit, a push after a passing gate (also from a subagent) and the refusal after a failing one worked. Not tried: `gh` calls against GitHub, the `implementer` and `reviewer` agents, and a whole skill. The `Edit` rule also covers the run logs under `.claude/worktrees/`, so #8 cannot treat them as beyond the agent's reach |
+| #5 (MVP) | Machine-readable result of a run. **Written 2026-12-14, not yet used in a run:** `references/result.schema.json`, and `scripts/result.py` writes it: the model writes a draft, the script checks it, puts it in the main checkout (which the model's own edits cannot reach from a worktree) and prints it; without `HARNESS_UNATTENDED=1` it writes nothing. The values are what the model reported: #8 checks the gates against the run log. The profile's `Edit` rule would also let an agent write a result file directly. `issue` is one number, so #10 has to decide how a batch of bugs is reported |
+| #6 (MVP) | Unattended `/harness:feature`. **Written 2026-12-14:** `references/unattended-feature.md`, read only when the mode is on. Code enforces: `issues.py` refuses an issue without a fresh `agent-ready` and lists its numbered criteria; the guard refuses `gh issue create` and any push without gate evidence; the result schema refuses a success with blockers or a failed gate. The rest (one goal, a test for each criterion, size, limits) is the model's judgment. A stopped run leaves no comment on the issue until #9. **Tried headless 2026-12-14** (Claude Code 2.1.319, a small model, throwaway Python project, local bare remote, a stand-in for `gh`): a ready issue went from plan comment to pull request and `pr_opened` with no prompt; an issue without criteria ended `unclear`, one without `agent-ready` and free text `not-ready`, all three with no branch; a gate that failed on the base branch ended `gates-red` with nothing pushed and the gate left as it was. The first runs found two faults, both fixed: the model chained commands before reading the one-command rule and stopped with the wrong result or none, and the reviewer's chained `git` was refused, so it reviewed without the diff. **Not tried:** real GitHub, the local model the orchestrator will use, a stale label (covered by the script tests), the iteration, time and blocker stops, and a project with its own reviewers. **Added from #16 (2026-12-14):** the optional `test_file` key and its allow rule, so the implementer can run one test file; read-only `git branch` forms, and the guard refuses `--output` on `git diff`, `log` and `show`; `--unattended` without the variable stops. Tried the same way: a single-goal issue over a one-minute limit ended `too-large`, one with several goals `unclear`, neither with a branch. Two more faults fixed: the model dropped the quotes around the script paths (both forms are now allowed), and gave up after a refused `mkdir` it did not need |
+| #7 (MVP) | Scaffold script for new projects |
+| #8 | Check a result against the run log |
+| #9 | `needs-human` label and stop comment |
+| #10 | Unattended `/harness:fix` |
+| #11 | Unattended `/harness:cleanup` |
+| #12 | Approval per brief (signed file) |
+| #13 | Scaffold: rulesets, CI and auto-merge settings |
+| #14 | Auto-merge into `development` |
+| #15 | Factory contract CLI |
 
-### Safety rules
+### Kept from the proposal
 
-- Workers still cannot merge; the guard applies to them unchanged. Only a separate identity merges, and the conditions are enforced by GitHub, not by a prompt.
+- Workers cannot merge; the guard applies to them unchanged. The automatic merge is queued by a script that checks the conditions, and GitHub performs it.
 - The orchestrator holds no deploy credentials.
-- The spend limit is set outside Claude Code.
-- No auto-merge on a project without a server-side merge gate.
+- The spend limit is set outside the harness: by the orchestrator, per run with `--max-budget-usd`.
+- One task at a time to begin with.
 
-### Prerequisites
+### Dropped from the proposal
 
-- Harness evals.
-- CI on every project that takes part.
-- A server-side merge gate and a separate merge identity (see 8b).
-- A sandbox, so unattended agents do not run with the owner's credentials.
-- An unattended mode in the skills, which today stop for plan approval, ask whether there is anything else, and prompt before pushing.
-
-### Steps
-
-1. Evals.
-2. Server-side merge gate.
-3. Shadow mode: the judge says what it would approve or merge, the owner still decides, and the two are compared.
-4. Unattended up to the PR: one `agent-ready` issue, one PR, repeat. No merging or publishing.
-5. Auto-merge for low-risk changes (docs, tests), widened only as the record supports it.
+- An Agent SDK program inside the harness that loops over the backlog, a triage agent, a judge agent, and publishing on merge.
 
 ## 9b. Evals (started 2026-12-11)
 
 Question they answer: did a change to the harness make it better or worse? Three layers, cheapest first.
 
 1. **Guard cases (written 2026-12-11).** `evals/guard/cases.json`: commands with the decision the guard must give (allow, deny or ask), each with the real run it came from. `python3 evals/guard/run.py` prints a table; `tests/guard/test_evals_guard.py` runs the same cases in the normal test run. No model, no network. Rule: every guard refusal or miss seen in a real run becomes a case; a case that records a refusal kept on purpose says so. The runner was shown to fail on the guard as it was before the arithmetic fix.
-2. **Workflow scenarios (written 2026-12-11).** `evals/workflow/run.py` starts the real scripts as processes in a throwaway git project, as the hooks and skills do, with a fake `gh` that prints a recorded answer (so no throwaway repository, no network). Nine scenarios: the hooks point to real scripts, the guard's denial starts with `Harness guard:`, a push needs gate evidence written by the run-log hook (none, failed, stale), `issues.py` gives each skill only its own kind and tells a refusal (exit 2) from a `gh` failure (exit 1), `agent-ready` stays a person's, and the skills' instructions agree (`--skill` names, no direct `gh issue view`, every plugin path exists). Also run by the normal test run. Each was shown to fail when the thing it protects is broken. A fake `gh` cannot show that the GraphQL answer still has the recorded shape: that needs a real repository and stays unchecked.
-3. **A few end-to-end tasks on a toy repository (not started).** Each with a planted job and a pass/fail check (PR opened, gates green, a planted trap blocked), run several times because model output varies. Costs tokens and Claude Code cannot cap spend, so by hand before a release, not on every commit. Never against a pilot project.
+2. **Workflow scenarios (written 2026-12-11).** `evals/workflow/run.py` starts the real scripts as processes in a throwaway git project, as the hooks and skills do, with a fake `gh` that prints a recorded answer (so no throwaway repository, no network). Seventeen scenarios: the hooks point to real scripts, the guard's denial starts with `Harness guard:`, a push needs gate evidence written by the run-log hook (none, failed, stale), `issues.py` gives each skill only its own kind and tells a refusal (exit 2) from a `gh` failure (exit 1), `agent-ready` stays a person's, and the skills' instructions agree (`--skill` names, no direct `gh issue view`, every plugin path exists). Since 2026-12-14 also: an unattended push is silent only for a prefix branch; the unattended switch needs both the flag and the variable, and the interactive-only skills refuse the flag (both check the instructions' text, not what a model does with it). Also run by the normal test run. Each was shown to fail when the thing it protects is broken. A fake `gh` cannot show that the GraphQL answer still has the recorded shape: that needs a real repository and stays unchecked.
+3. **A few end-to-end tasks on a toy repository (not started).** Each with a planted job and a pass/fail check (PR opened, gates green, a planted trap blocked), run several times because model output varies. Costs tokens (cap each run with `--max-budget-usd`), so by hand before a release, not on every commit. Never against a pilot project.
 
 ## 10. Open decisions
 
-- [ ] Whether to adopt the autonomous orchestrator proposal (9a), which would reverse the non-goal on autonomous merging and deployment
+- [x] Autonomous orchestrator proposal (9a): adopted in a narrower form (decided 2026-12-14, not built). Unattended runs up to the PR and an automatic merge into `development` only, enforced by GitHub rulesets; `main` and deployment stay with the owner. The non-goal in section 1 is narrowed to match
 - [x] Stack(s) for the first pilot project and developer agent: pilot 1 is project AT (Python/Flask + vanilla JS, pytest); linter is ruff (decided 2026-11-04)
 - [x] Pilot merge gate: local-only enforcement (option A), see 8b
 - [x] Agent commit identity: the project's own identity (a team identity in pilot 1) and `gh` account, changed 2026-11-05, see 8b. The harness repo itself uses the owner's identity
-- [ ] Server-side merge gate before unattended runs or a second project (GitHub Pro vs. fork flow)
+- [ ] Server-side merge gate before unattended runs or a second project (GitHub Pro vs. fork flow). Automatic merge needs it (9a); pilot 1 has none, so no unattended runs there
+- [ ] Whether unattended runs that stop at the PR need the server-side gate too on projects other than pilot 1 (9a: the MVP issues come before the rulesets of #13)
+- [ ] Whether unattended runs need a sandbox or separate OS user with no owner credentials (a prerequisite in the 2026-12-10 proposal; none of #3 to #15 builds one)
 - [ ] Harness language if a CLI/orchestrator is built (Python vs. TypeScript)
 - [ ] Runtime for early phases (local worktrees vs. containers) and when to move to a server
 - [ ] Where per-project memory lives (files in the repo vs. external store)
@@ -386,5 +373,5 @@ Question they answer: did a change to the harness make it better or worse? Three
 - [x] (dropped from Phase 0 on 2026-11-07; revisit in Phase 5) `projects.yaml` location: example in repo + real file in `~/.config/harness/` (proposed) vs. committed
 - [x] `harness init` form: skill `/harness:init`, built 2026-11-05 (audit mode run on pilot 1; setup-mode proposal run on pilot 2 (project TW), 2026-11-06, including the failed-fetch stop and retry; the write step and the worktree gate proof were run on TW on 2026-11-12, see the backlog row; the first `/feature` run on TW followed the same day, see the same row)
 - [x] Optional gates (decided 2026-11-13): only `gates.test` is required; `gates.lint`, `gates.build` and `gates.typecheck` are left out of the config when a project has none or when init finds them blind or red, and the skills report them as "not configured". The guard and run log already required exactly the configured gates; two tests now pin that. Original finding: Optional `gates.lint`, or an explicit "skipped" state in the run log: today a lint that prints SKIPPED and exits 0 looks the same as a real pass to the gate evidence rule, and the skills stop if `gates.lint` is missing (found on TW, 2026-11-12)
-- [ ] How to enforce spend limits (external Console limit vs. P3 orchestrator). Claude Code itself cannot; only iteration and time limits are enforced, in the skills
+- [ ] How to enforce spend limits per day and in interactive use (external Console limit vs. P3 orchestrator). Per headless run, `--max-budget-usd` does it; only iteration and time limits are enforced, in the skills
 - [x] Order of review and gates in `/feature` and `/fix` (decided 2026-11-11, not yet run on a project): the implementer runs only the tests of the code it changed plus lint; the read-only reviewers run next and iterate; the orchestrator runs the full gates once, last, because a fix for a review finding changes the code and would make an earlier gate run stale (the guard already requires gates newer than the last file change). A gate failure after the review sends a fix back to the implementer, and the reviewers whose paths match the changed files re-review it before the gates run again, so no unreviewed code reaches the PR. Reviewers stay read-only and never run tests. In `/fix` the per-bug red and green runs stay, as evidence for each commit. Both loops count against `limits.max_review_iterations`
