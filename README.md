@@ -8,7 +8,7 @@ A Claude Code plugin that lets AI agents take work from an idea to a pull reques
 
 > **Status:** early (v0.1), in pilot use on two private projects. Expect changes.
 
-An **unattended mode**, for runs started by another program, is being built: no skill can run unattended yet ([design](docs/DESIGN.md#9a-unattended-mode-decided-2026-12-14-being-built)). It does not change interactive use: when you run the skills yourself, you still approve every plan and merge every pull request.
+An **unattended mode**, for runs started by another program, is being built: so far only `/harness:feature` supports it ([design](docs/DESIGN.md#9a-unattended-mode-decided-2026-12-14-being-built)). It does not change interactive use: when you run the skills yourself, you still approve every plan and merge every pull request.
 
 ## Contents
 
@@ -17,7 +17,7 @@ An **unattended mode**, for runs started by another program, is being built: no 
 - [Quick start](#quick-start)
 - [Skills](#skills)
 - [Issues and labels](#issues-and-labels)
-- [Unattended runs](#unattended-runs-not-usable-yet)
+- [Unattended runs](#unattended-runs)
 - [Project configuration](#project-configuration)
 - [Safety](#safety)
 - [Working on the harness](#working-on-the-harness)
@@ -161,7 +161,7 @@ Checks that a project is ready and proposes its configuration. It reads only, un
 |---|---|
 | none | Check, report and propose the config files. On an already configured project, report what has drifted |
 | `--scaffold` | Also create what is missing (Makefile, test setup, fakes for external services), prove each gate can fail, and open a pull request |
-| `--headless-profile` | Also install the permissions for [unattended runs](#unattended-runs-not-usable-yet) |
+| `--headless-profile` | Also install the permissions for [unattended runs](#unattended-runs) |
 | free text | Notes about the project |
 
 It stops if there is no GitHub remote, no active `gh` account, no write access, or Issues are disabled. It also offers to create the [labels](#issues-and-labels).
@@ -211,6 +211,8 @@ Builds a feature: plan, your approval, implementation with tests, independent re
 | issue number | An issue labelled `harness:feature`. Uses its plan comment if there is one |
 | free text | A task with no issue |
 | file path | A `.plan.md` file from `/harness:plan` (or an older `.prd.md` file) |
+
+With `--unattended <issue number>` it runs without asking anything: see [unattended runs](#unattended-runs).
 
 When the issue has acceptance criteria, the pull request reports each one as met, not met or waiting for a manual check, and the PRD is saved to `docs/prd/`.
 
@@ -281,9 +283,13 @@ A label says what each issue is, and each skill reads only its own. A script (`s
 - Plan comments are read only from people with write access.
 - `/harness:init` creates the labels.
 
-## Unattended runs (not usable yet)
+## Unattended runs
 
-No skill runs unattended yet. The permissions for it exist: `/harness:init --headless-profile` writes `.claude/settings.unattended.json` ([template](templates/settings.unattended.json)), and a run is started like this:
+**Early:** only `/harness:feature` runs unattended, and it has been tried only on a throwaway project with a stand-in for GitHub.
+
+From a feature issue that is labelled `agent-ready` and has numbered acceptance criteria (`AC1`, …) it posts its plan on the issue, builds, reviews, runs the gates and opens a pull request, without asking anything. It stops, publishes nothing and says why when the issue is not ready or not clear, when the work does not fit the limits, or when gates or reviewers still object. It creates no issues and never merges.
+
+The permissions for it: `/harness:init --headless-profile` writes `.claude/settings.unattended.json` ([template](templates/settings.unattended.json)), and a run is started like this:
 
 ```
 HARNESS_UNATTENDED=1 claude -p "/harness:feature --unattended 12" \

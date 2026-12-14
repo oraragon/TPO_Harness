@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from typing import Callable, List, Optional
@@ -32,6 +33,9 @@ LABELS = (
 # A plan comment is read only from people with write access to the repository.
 TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
 PLAN_MARKER = "Plan written by /harness:plan"
+
+# A numbered acceptance criterion at the start of a line, after any list, checkbox, heading, table or bold marks.
+CRITERION = re.compile(r"^[ \t]*(?:(?:[-*+]|\d+[.)]|#+|\|)[ \t]*)?(?:\[[ xX]\][ \t]*)?(?:\*\*|__)?AC(\d+)\b", re.M)
 
 QUERY = """
 query($owner: String!, $repo: String!, $number: Int!) {
@@ -124,6 +128,11 @@ def latest_plan(issue: dict) -> Optional[str]:
     return plans[-1] if plans else None
 
 
+def criteria(body: Optional[str]) -> list:
+    """The numbered acceptance criteria of an issue, so that their absence is not left to judgment."""
+    return ["AC%d" % n for n in sorted({int(n) for n in CRITERION.findall(body or "")})]
+
+
 def read(number: int, skill: str, require_ready: bool = False,
          gh: Callable[[List[str]], str] = run_gh) -> dict:
     issue = fetch(number, gh)
@@ -135,7 +144,7 @@ def read(number: int, skill: str, require_ready: bool = False,
         raise Refused("issue #%d is not ready for unattended work: %s" % (number, why))
     return {"number": issue["number"], "url": issue["url"], "state": issue["state"], "kind": kind,
             "agent_ready": ready, "title": issue["title"], "body": issue["body"],
-            "plan": latest_plan(issue)}
+            "plan": latest_plan(issue), "criteria": criteria(issue["body"])}
 
 
 def list_issues(skill: str, gh: Callable[[List[str]], str] = run_gh) -> list:

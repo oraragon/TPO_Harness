@@ -214,6 +214,7 @@ UNATTENDED_REFUSED = [
     "git push --tags origin harness/x", "git push -u origin harness/x --follow-tags",
     "git -c remote.origin.url=/tmp/r push -u origin harness/x", "git push -u origin main",
     "git push -u origin harness/x main", "git push -f origin harness/x", "gh pr merge 5",
+    "gh issue create --title t --body b --label harness:bug", "gh issue new -t t -b b",
     "gh issue edit 5 --add-label agent-ready",
 ]
 
@@ -240,6 +241,12 @@ class TestUnattendedPush(unittest.TestCase):
         for cmd in UNATTENDED_REFUSED:
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.run_push(cmd)[0], "deny")
+
+    def test_issues_can_be_created_only_when_a_person_can_approve_them(self):
+        create = "gh issue create --title t --body b"
+        self.assertEqual(self.run_push(create)[0], "deny")
+        self.assertEqual(self.run_push(create, mode="default"), (None, None))
+        self.assertEqual(self.run_push("gh issue comment 5 --body-file f"), (None, None))
 
     def test_no_branch_prefix_means_no_push(self):
         for prefix in ("", None):

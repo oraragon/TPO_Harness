@@ -555,6 +555,8 @@ def gh_rule(args: List[str], ctx: Optional[Ctx] = None) -> None:
     group = pos[0] if pos else ""
     action = pos[1] if len(pos) > 1 else ""
     deny_ready_label(group, action, args)
+    if group == "issue" and action in ("create", "new") and ctx is not None and ctx.unattended:
+        raise Deny("an unattended run creates no issues: put drafts in the result's followups")
     if (group, action) == ("pr", "merge"):
         raise Deny("merging PRs is a human decision")
     if (group, action) == ("pr", "create") and ctx is not None:

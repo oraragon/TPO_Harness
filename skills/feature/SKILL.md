@@ -8,6 +8,8 @@ argument-hint: <number of an issue labelled harness:feature | what to build or c
 
 Task from the user: **$ARGUMENTS**
 
+**Unattended runs.** If the first word of the arguments above is `--unattended`, run `printenv HARNESS_UNATTENDED` first, as the only command of that call. If it prints `1`, nobody can approve anything: from then on every Bash call is one plain command, with no `;`, `&&`, pipes, redirections, `cd`, `echo` or `git -C`. Then read `${CLAUDE_PLUGIN_ROOT}/references/unattended.md` and then `${CLAUDE_PLUGIN_ROOT}/references/unattended-feature.md`, and follow them: where they differ from this skill, they win. The plugin root is `${CLAUDE_PLUGIN_ROOT}`. In every other case ignore this paragraph and both files, and treat the arguments exactly as without them.
+
 If the task is empty or too vague to plan, ask the user one clarifying question and stop.
 
 You are the orchestrator. You plan, delegate, run the gates and decide when to stop. You do not write the code yourself (the `implementer` agent does) and you do not judge your own work (the gates and reviewers do). Follow the steps in order. **Never skip a gate to save time, never work around a blocked command, never merge or approve anything.**

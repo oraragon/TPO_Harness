@@ -140,7 +140,7 @@ The permissions of a run that another program starts with `claude -p`, where nob
 1. `.claude/settings.unattended.json`, from `templates/settings.unattended.json`. It must be in `.claude/` and keep `Edit(/worktrees/**)` as it is: that path is relative to the folder of the file.
    - `deny`: the same list as the project's `.claude/settings.json` will have after this run.
    - `<branch_prefix>`: the value of `git.branch_prefix`.
-   - `<plugin_root>`: the absolute path of the plugin root (the folder that holds `templates/`). If that path contains a version number, put `*` in its place, so an update does not break the rule.
+   - `<plugin_root>`: the absolute path of the plugin root (the folder that holds `templates/`). If that path contains a version number, put `*` in its place, so an update does not break the rule. `Read(/<plugin_root>/**)` must end up starting with `//`, which means an absolute path.
    - `Bash(<gates.test>)` and the other gate entries: each configured gate command exactly as in the config. Remove the entries of gates that are not configured.
    - Add nothing broader: no rule for a whole tool, `git *`, `gh *` or an interpreter. Targeted test commands are the user's choice; ask.
 2. Remove `Bash(git push *)` from the `ask` list of the project's `.claude/settings.json`. This is the one case where you remove an existing entry: show the diff, say why, and wait for the user's yes. An `ask` rule wins over any `allow` rule, so with it an unattended run can never push. The harness guard still asks before every push in other sessions. Say plainly what is lost: in a session without the plugin, or with a version of it older than this one, nothing asks before a push. If the user says no, do not install the profile.
