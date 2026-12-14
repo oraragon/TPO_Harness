@@ -1,0 +1,32 @@
+# Written by the harness scaffold. Keys are explained in the harness plugin's
+# templates/harness.config.yaml.
+version: 1
+
+project:
+  name: {{name}}
+  language: en
+
+gates:
+{{gates}}
+
+test_file: {{test_file}}
+run: npm run dev
+
+reviewers:
+  independent: reviewer
+  blocking_severities: [Blocker, High]
+  project: []
+
+limits:
+  max_review_iterations: 4
+  max_minutes: 30
+
+git:
+  base_branch: development
+  branch_prefix: {{branch_prefix}}
+  protected_branches: [main]
+  author_name: "{{author_name}}"
+  author_email: "{{author_email}}"
+
+guard:
+  deny_paths: []

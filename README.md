@@ -16,6 +16,7 @@ An **unattended mode**, for runs started by another program, is being built: so 
 - [Install](#install)
 - [Quick start](#quick-start)
 - [Skills](#skills)
+- [A new project](#a-new-project)
 - [Issues and labels](#issues-and-labels)
 - [Unattended runs](#unattended-runs)
 - [Project configuration](#project-configuration)
@@ -264,6 +265,20 @@ Lists finished worktrees and their local branches, asks, and removes only what y
 /harness:cleanup 12-csv-export
 ```
 
+## A new project
+
+For a new game, a script creates the whole project, ready for the harness, without a model. Run it from a clone of this repository, in the folder that should hold the project:
+
+```
+python3 <harness>/scripts/scaffold.py --stack vite-ts-game --name lab-game-x [--owner <account>]
+```
+
+- **What you get:** a private GitHub repository with the harness labels, `main` and `development`, and a local checkout on `development` with the config, the permissions and passing gates. Pull requests target `development`; `main` stays the default branch.
+- **Stack:** `vite-ts-game` (Vite, TypeScript and Vitest, a 390x844 portrait screen). It is the only one, and needs Node 20.19 or 22.12 or later.
+- **Options:** `--dir` (where to create it), `--author-name` and `--author-email` (default: your git identity), and `--headless-profile`, which also writes the [unattended](#unattended-runs) profile and leaves out the `ask` rule for `git push`.
+- **Output:** one JSON summary. It exits 1 on any failure and says whether a repository was left behind (`repo_created`). Nothing is created on GitHub until the gates pass, and it never touches a repository or folder that exists.
+- It has no server-side protection of `main`, and it has been tried with the real `npm` and a stand-in for GitHub.
+
 ## Issues and labels
 
 At the end of `/harness:feature`, `/harness:fix` and `/harness:review`, whatever was found and not fixed (open review findings, unrelated problems, unmet acceptance criteria) is offered as new issues, each with the right label. Nothing is created without your yes.
@@ -354,7 +369,7 @@ Open this repository only to change the harness itself.
 | `skills/` | The seven skills |
 | `agents/` | `implementer` and `reviewer` |
 | `hooks/` | Wires the guard and the run log |
-| `scripts/` | `guard.py`, `runlog.py`, `issues.py`, `result.py` |
+| `scripts/` | `guard.py`, `runlog.py`, `issues.py`, `result.py`, `scaffold.py` |
 | `templates/` | Files copied into projects |
 | `references/` | Instructions shared by several skills |
 | `tests/` | Tests of the scripts and of the permission templates |
