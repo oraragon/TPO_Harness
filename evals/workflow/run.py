@@ -338,6 +338,10 @@ def unattended_push_is_silent_only_for_the_agents_own_branch(p):
     """Headless, no one can answer: the guard stays out of the way for prefix branches and denies the rest."""
     push = "git push -u origin feat/foo"
     check(p.guard(push, unattended=True)[0] == "deny", "unattended pushes need gate evidence too")
+    why = p.guard(push, unattended=True)[1]
+    check("exactly as written" in why and "out=$(" not in why, "the refusal must not suggest a form the "
+          "profile refuses: %r" % why)
+    check("out=$(" in p.guard(push)[1], "interactive sessions keep the form that reports the exit code")
     p.gate_ran(0)
     check(p.guard(push, unattended=True) == ("", ""), "refused: %r" % (p.guard(push, unattended=True),))
     check(p.guard(push)[0] == "ask", "without the variable the push must ask")

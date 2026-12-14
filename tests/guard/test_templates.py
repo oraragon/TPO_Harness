@@ -39,7 +39,7 @@ class TestUnattendedProfile(unittest.TestCase):
     def test_what_a_run_needs_is_allowed(self):
         for rule in ("Bash(git push -u origin <branch_prefix>*)", "Bash(gh pr create *)",
                      "Bash(gh issue comment *)", "Bash(printenv HARNESS_UNATTENDED)", "Bash(<gates.test>)",
-                     "EnterWorktree", "Edit(.claude/worktrees/**)"):
+                     "EnterWorktree", "Edit(/worktrees/**)"):
             self.assertIn(rule, self.profile["allow"])
         self.assertTrue(self.allowed("git push -u origin harness/12-x"))
 

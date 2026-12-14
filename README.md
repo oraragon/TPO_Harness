@@ -293,7 +293,7 @@ HARNESS_UNATTENDED=1 claude -p "/harness:feature --unattended 12" \
 - Nobody can answer a prompt, so whatever the profile and the project's settings do not allow is refused.
 - A `--settings` file is added to the project's settings, and an `ask` rule wins over an `allow` rule. `init` therefore removes `Bash(git push *)` from the `ask` list of a project that gets the profile, and the guard asks before each push instead. In a session without the plugin, such a project no longer asks.
 - With `HARNESS_UNATTENDED=1` and `--permission-mode dontAsk` the guard does not ask: it allows `git push -u origin <branch_prefix>…` and refuses every other push. Gate evidence, protected branches and the rest still apply.
-- The profile is per machine (it holds the plugin's path) and is not committed. It has not been used in a real run.
+- The profile is per machine (it holds the plugin's path) and is not committed. It has been tried on a throwaway project, not on a real one.
 
 ## Project configuration
 

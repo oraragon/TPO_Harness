@@ -24,6 +24,13 @@ Nobody will answer, so never ask and never wait. Each skill says what replaces e
 
 Everything else in the skill still applies: preconditions, the guard, reviewers, gates and limits.
 
+## Commands
+
+Only what the run's permission profile lists is allowed, and a command in another shape is refused.
+
+- One command per Bash call, with no pipes, redirections, variables or `;` / `&&` around it.
+- **Gates:** run each command exactly as the config writes it (for example `make test`), in place of the `out=$(…); code=$?; …` form the skills use otherwise. The tool result says whether it failed, and the run log records it.
+
 ## How to stop
 
 - Do not push, open a pull request or create issues after deciding to stop.

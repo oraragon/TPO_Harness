@@ -320,7 +320,7 @@ def _newest_mtime(paths: List[str]) -> Tuple[float, str]:
     return newest, which
 
 
-def gates_status(cwd: str, cfg: Optional[str]) -> Tuple[bool, str]:
+def gates_status(cwd: str, cfg: Optional[str], unattended: bool = False) -> Tuple[bool, str]:
     """(True, "") when every configured gate passed after the branch's last file change.
 
     Applies only inside a harness worktree of a project that configures gates and does not
@@ -336,8 +336,11 @@ def gates_status(cwd: str, cfg: Optional[str]) -> Tuple[bool, str]:
         return True, ""
     if not os.path.isdir(cwd):
         return False, "the directory %s does not exist, so the gate record cannot be checked; use the worktree's real path" % cwd
-    how = ("Run %s from the worktree, each as its own call (out=$(<gate> 2>&1); code=$?; ...; echo \"exit $code\"), "
-           "and push only when all pass after your last edit." % ", ".join("`%s`" % g for g in gates.values()))
+    # The headless profile allows a gate only as the plain command; the tool then reports its exit code.
+    form = ("exactly as written, with nothing around it" if unattended
+            else "(out=$(<gate> 2>&1); code=$?; ...; echo \"exit $code\")")
+    how = ("Run %s from the worktree, each as its own call %s, and push only when all pass after your last edit."
+           % (", ".join("`%s`" % g for g in gates.values()), form))
 
     latest: Dict[str, dict] = {}
     for rec in read_log(root, slug):

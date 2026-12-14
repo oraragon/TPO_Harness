@@ -19,7 +19,7 @@
       "Bash(vercel *)"
     ],
     "allow": [
-      "Edit(.claude/worktrees/**)",
+      "Edit(/worktrees/**)",
       "EnterWorktree",
       "Bash(printenv HARNESS_UNATTENDED)",
       "Bash(date +%s)",

@@ -896,7 +896,7 @@ def default_gate_check(payload: dict) -> Callable[[str], tuple]:
     def check(cwd: str) -> tuple:
         try:
             import runlog
-            return runlog.gates_status(cwd, cfg)
+            return runlog.gates_status(cwd, cfg, is_unattended(payload))
         except Exception as exc:
             return False, "could not check the gate record (%s: %s)" % (type(exc).__name__, exc)
     return check

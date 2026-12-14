@@ -137,7 +137,7 @@ Only what the discovery found missing:
 
 The permissions of a run that another program starts with `claude -p`, where nobody can answer a prompt. Only on request. Include it in the proposal (step 8) and write it in step 9, after approval.
 
-1. `.claude/settings.unattended.json`, from `templates/settings.unattended.json`:
+1. `.claude/settings.unattended.json`, from `templates/settings.unattended.json`. It must be in `.claude/` and keep `Edit(/worktrees/**)` as it is: that path is relative to the folder of the file.
    - `deny`: the same list as the project's `.claude/settings.json` will have after this run.
    - `<branch_prefix>`: the value of `git.branch_prefix`.
    - `<plugin_root>`: the absolute path of the plugin root (the folder that holds `templates/`). If that path contains a version number, put `*` in its place, so an update does not break the rule.
