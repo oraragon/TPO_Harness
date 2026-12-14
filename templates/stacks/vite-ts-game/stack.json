@@ -1,0 +1,5 @@
+{
+  "gates": {"test": "npm test", "typecheck": "npx tsc --noEmit"},
+  "test_file": "npm test --",
+  "branch_prefix": "harness/"
+}
