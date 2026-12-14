@@ -55,7 +55,7 @@ harness/                     # this repo (plugin + marketplace)
   agents/                    # implementer, reviewer
   skills/                    # init, prd, plan, feature, fix, review, cleanup
   hooks/                     # hooks.json
-  scripts/                   # guard.py, runlog.py, issues.py
+  scripts/                   # guard.py, runlog.py, issues.py, result.py
   templates/                 # CLAUDE.md, harness.config.yaml, settings.json
   references/                # instructions shared by several skills
   tests/                     # tests of the scripts
@@ -302,7 +302,7 @@ Source: code.claude.com docs (plugins, plugin components, create-marketplace).
 
 ## 9a. Unattended mode (decided 2026-12-14, being built)
 
-The proposal written here on 2026-12-10 (autonomous orchestrator) was decided by the owner between 2026-12-12 and 2026-12-14, with a narrower scope. **Built so far: #3 and #4,** so no skill can run unattended yet. Every skill behaves as described elsewhere in this document, and interactive use does not change as the rest is built.
+The proposal written here on 2026-12-10 (autonomous orchestrator) was decided by the owner between 2026-12-12 and 2026-12-14, with a narrower scope. **Built so far: #3, #4 and #5,** so no skill can run unattended yet. Every skill behaves as described elsewhere in this document, and interactive use does not change as the rest is built.
 
 **Goal:** an orchestrator outside the harness (for the first runs, an agent named Hermes in a "Factory" role, against a local model) drives it headless with `claude -p`, from a ready issue to a pull request, and later to a merge into `development`.
 
@@ -322,7 +322,7 @@ The proposal written here on 2026-12-10 (autonomous orchestrator) was decided by
 |---|---|
 | #3 (MVP) | The switch (`--unattended` and `HARNESS_UNATTENDED=1`) and the shared rules. **Written 2026-12-14** (the four refusals run headless the same day, each in one line with no tool call): `references/unattended.md`; `prd`, `plan`, `init` and `review` refuse the flag, with or without the variable; the guard allows `printenv HARNESS_UNATTENDED` and no other `printenv` |
 | #4 (MVP) | Headless permission profile. **Written 2026-12-14:** `templates/settings.unattended.json`, installed by `/harness:init --headless-profile`. Decided while building it: an `ask` rule in any settings file wins over an `allow` rule (Claude Code permissions docs), so the push prompt moves to the guard; only a project that installs the profile loses its `ask` rule for `git push` (owner, 2026-12-14). **Tried headless 2026-12-14** (Claude Code 2.1.319, `claude -p` with a small model, throwaway project with a local bare remote): `Edit(.claude/worktrees/**)` matched nothing inside the worktree and became `Edit(/worktrees/**)`, relative to the profile's folder, which also keeps `.harness/`, other project files and the worktree's `.claude/` settings unwritable; the gate form `out=$(…); code=$?; …` is refused, so unattended runs call a gate as the plain command (`references/unattended.md`); `EnterWorktree`, `printenv`, the `issues.py` rule, commit, a push after a passing gate (also from a subagent) and the refusal after a failing one worked. Not tried: `gh` calls against GitHub, the `implementer` and `reviewer` agents, and a whole skill. The `Edit` rule also covers the run logs under `.claude/worktrees/`, so #8 cannot treat them as beyond the agent's reach |
-| #5 (MVP) | Machine-readable result of a run |
+| #5 (MVP) | Machine-readable result of a run. **Written 2026-12-14, not yet used in a run:** `references/result.schema.json`, and `scripts/result.py` writes it: the model writes a draft, the script checks it, puts it in the main checkout (which the model's own edits cannot reach from a worktree) and prints it; without `HARNESS_UNATTENDED=1` it writes nothing. The values are what the model reported: #8 checks the gates against the run log. The profile's `Edit` rule would also let an agent write a result file directly. `issue` is one number, so #10 has to decide how a batch of bugs is reported |
 | #6 (MVP) | Unattended `/harness:feature` |
 | #7 (MVP) | Scaffold script for new projects |
 | #8 | Check a result against the run log |

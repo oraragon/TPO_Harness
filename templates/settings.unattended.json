@@ -29,6 +29,7 @@
       "Bash(gh pr create *)",
       "Bash(gh issue comment *)",
       "Bash(python3 \"<plugin_root>/scripts/issues.py\" read *)",
+      "Bash(python3 \"<plugin_root>/scripts/result.py\" write *)",
       "Bash(git fetch origin *)",
       "Bash(git check-ignore *)",
       "Bash(git worktree add .claude/worktrees/*)",

@@ -40,9 +40,31 @@ Only what the run's permission profile lists is allowed, and a command in anothe
 
 ## Where the result goes
 
-Every unattended run ends with a result, also when it is refused before a branch exists:
+Every unattended run ends with a result, also when it is refused before a branch exists. A script checks it and writes it; never write the `.result.json` file yourself. `/harness:prd`, `/harness:plan`, `/harness:init` and `/harness:review` write none: their refusal changes nothing.
 
-- in `.claude/worktrees/<slug>.result.json` of the main checkout (`issue-<n>` as the slug when there is no branch yet), ignored by git;
-- and as the last thing printed, between `<!-- harness-result -->` markers.
+1. Write the result as JSON to a draft file (the name must end in `.draft.json`):
+   - inside a worktree: `<worktree>/result.draft.json`;
+   - before there is one: `<main checkout>/.claude/worktrees/issue-<n>.result.draft.json` (`no-issue` instead of `issue-<n>` when there is no issue number).
+2. Run `python3 "<plugin root>/scripts/result.py" write <draft>`. `<plugin root>` is the folder that holds this `references/` folder: write its absolute path out, not a variable.
+3. If it refuses, fix what it names in the draft and run it again.
+4. End your last message with the lines it printed, from one `<!-- harness-result -->` to the other, unchanged, with nothing after them.
 
-`status` is one of `pr_opened`, `auto_merge_queued`, `needs-human`, `failed` or `refused`. `reason` is one of `unclear`, `too-large`, `not-ready`, `limit-iterations`, `limit-minutes`, `gates-red`, `blockers`, `guard-denied`, `exists` or `error`.
+The script names the file after the worktree (or `issue-<n>`), puts it in `.claude/worktrees/` of the main checkout and removes the draft.
+
+Every field is present; what does not apply is `null`, `{}` or `[]`. The exact rules are in `references/result.schema.json`.
+
+| Field | Value |
+|---|---|
+| `skill` | `feature`, `fix` or `cleanup` |
+| `issue` | The issue's number, or `null` |
+| `status` | `pr_opened`, `auto_merge_queued`, `needs-human`, `failed` or `refused` |
+| `reason` | `null` when a PR was opened or queued; otherwise one of `unclear`, `too-large`, `not-ready`, `limit-iterations`, `limit-minutes`, `gates-red`, `blockers`, `guard-denied`, `exists`, `error` |
+| `pr_url`, `branch` | As created, or `null` |
+| `worktree` | `.claude/worktrees/<slug>`, or `null` |
+| `gates` | `test`, `lint`, `build`, `typecheck`, each `passed`, `failed` or `not configured` (not in the config). Leave out a gate that is configured but did not run; `{}` when none ran. Never report a gate you did not run as `passed` |
+| `iterations`, `minutes` | Numbers; `0` if the work did not start |
+| `acceptance` | `{"AC1": "met"}`, with `met`, `not met` or `manual check pending` |
+| `blockers` | Open blocking findings, one string each |
+| `followups` | Drafts of issues for what was not fixed, each with `label` (`harness:bug`, `harness:feature`, `harness:idea`), `title` and `body`. Drafts only: create nothing |
+| `approval` | `{"via": "agent-ready"}`, or `null` when there is none |
+| `run_log` | `.claude/worktrees/<slug>.run.jsonl`, or `null` |

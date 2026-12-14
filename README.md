@@ -293,6 +293,7 @@ HARNESS_UNATTENDED=1 claude -p "/harness:feature --unattended 12" \
 - Nobody can answer a prompt, so whatever the profile and the project's settings do not allow is refused.
 - A `--settings` file is added to the project's settings, and an `ask` rule wins over an `allow` rule. `init` therefore removes `Bash(git push *)` from the `ask` list of a project that gets the profile, and the guard asks before each push instead. In a session without the plugin, such a project no longer asks.
 - With `HARNESS_UNATTENDED=1` and `--permission-mode dontAsk` the guard does not ask: it allows `git push -u origin <branch_prefix>…` and refuses every other push. Gate evidence, protected branches and the rest still apply.
+- Every run will end with a result a program can read: `.claude/worktrees/<slug>.result.json`, also printed between `<!-- harness-result -->` markers ([schema](references/result.schema.json)). Interactive runs write none.
 - The profile is per machine (it holds the plugin's path) and is not committed. It has been tried on a throwaway project, not on a real one.
 
 ## Project configuration
@@ -343,10 +344,10 @@ Open this repository only to change the harness itself.
 | `skills/` | The seven skills |
 | `agents/` | `implementer` and `reviewer` |
 | `hooks/` | Wires the guard and the run log |
-| `scripts/` | `guard.py`, `runlog.py`, `issues.py` |
+| `scripts/` | `guard.py`, `runlog.py`, `issues.py`, `result.py` |
 | `templates/` | Files copied into projects |
 | `references/` | Instructions shared by several skills |
-| `tests/` | Tests of the three scripts and of the permission templates |
+| `tests/` | Tests of the scripts and of the permission templates |
 | [`evals/`](evals/README.md) | Regression cases without a model: guard cases from real runs, and the scripts wired together |
 | [`docs/DESIGN.md`](docs/DESIGN.md) | Design decisions, backlog, known limitations, roadmap |
 

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-TPO Harness is in pilot use. The repo holds the plugin (skills in `skills/`, agents in `agents/`, hooks in `hooks/`), three stdlib-only Python scripts (`scripts/guard.py`, the `PreToolUse` safety guard; `scripts/runlog.py`, the run log and gate evidence; and `scripts/issues.py`, which lets each skill read only its own GitHub issues), templates, the docs (`README.md`, `docs/DESIGN.md`), the MIT `LICENSE` and `.gitignore`. The tests are those of the three scripts plus the cases in `evals/` (guard cases and workflow scenarios): `python3 -m unittest discover -s tests/guard`. There is no build system or linter. The default branch is `main`.
+TPO Harness is in pilot use. The repo holds the plugin (skills in `skills/`, agents in `agents/`, hooks in `hooks/`), four stdlib-only Python scripts (`scripts/guard.py`, the `PreToolUse` safety guard; `scripts/runlog.py`, the run log and gate evidence; `scripts/issues.py`, which lets each skill read only its own GitHub issues; and `scripts/result.py`, which writes the result of an unattended run), templates, the docs (`README.md`, `docs/DESIGN.md`), the MIT `LICENSE` and `.gitignore`. The tests are those of the scripts and permission templates plus the cases in `evals/` (guard cases and workflow scenarios): `python3 -m unittest discover -s tests/guard`. There is no build system or linter. The default branch is `main`.
 
 `docs/DESIGN.md` is the source of truth for scope, backlog (P1/P2/P3), safety defaults, roadmap and open decisions. Read it before proposing structure, and update it when decisions are made (it has an "Open decisions" checklist).
 
