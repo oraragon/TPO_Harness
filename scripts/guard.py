@@ -324,6 +324,24 @@ WRAPPER_VALUE_OPTS = {"sudo": {"-u", "-g", "-h", "-p", "-C", "-D"}, "doas": {"-u
 XARGS_VALUE_OPTS = {"-n", "-I", "-L", "-P", "-s", "-d", "-E", "-a", "-J"}
 
 
+# A redirection word: group 2 is a descriptor copy (2>&1), which takes no target; group 3 is an attached target.
+REDIRECT = re.compile(r"^(?:\d*|&)(?:>>|>\||>|<)(&(?:\d+|-))?&?(.*)$")
+
+
+def without_redirects(words: List[str]) -> List[str]:
+    out: List[str] = []
+    skip_target = False
+    for word in words:
+        m = REDIRECT.match(word)
+        if skip_target:
+            skip_target = False
+        elif m:
+            skip_target = not m.group(1) and not m.group(2)
+        else:
+            out.append(word)
+    return out
+
+
 def strip_wrappers(words: List[str]) -> List[str]:
     w = list(words)
     while w:
@@ -333,13 +351,15 @@ def strip_wrappers(words: List[str]) -> List[str]:
         exe = os.path.basename(w[0])
         if exe == "env":
             w.pop(0)
-            had_args = bool(w)
+            only_help = False
             while w and (w[0].startswith("-") or ENV_ASSIGN.match(w[0])):
                 opt = w.pop(0)
+                only_help = only_help or opt in ("--help", "--version")
                 if opt in ("-u", "-C", "-S") and w:
                     w.pop(0)
-            if not w and not had_args:
-                return ["printenv"]
+            # With no command to run, env prints the environment (env -0, env > file, env FOO=1).
+            if not without_redirects(w):
+                return [] if only_help else ["printenv"]
             continue
         if exe == "xargs":
             w.pop(0)

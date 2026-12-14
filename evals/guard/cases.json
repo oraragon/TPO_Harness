@@ -112,5 +112,28 @@
     "expect": "deny",
     "reason_contains": "environment",
     "source": "issue #3, 2026-12-14: a second name must not ride on the allowed one"
+  },
+  {
+    "id": "env-null-dump",
+    "command": "env -0",
+    "branch": "feature/x",
+    "expect": "deny",
+    "reason_contains": "environment",
+    "source": "found 2026-12-14 while testing the printenv exception of issue #3: env with no command was allowed once it had an option or a redirect"
+  },
+  {
+    "id": "env-redirected-dump",
+    "command": "env > env.txt",
+    "branch": "feature/x",
+    "expect": "deny",
+    "reason_contains": "environment",
+    "source": "found 2026-12-14 while testing the printenv exception of issue #3: env with no command was allowed once it had an option or a redirect"
+  },
+  {
+    "id": "env-wraps-a-command",
+    "command": "env FOO=1 make test",
+    "branch": "feature/x",
+    "expect": "allow",
+    "source": "the guard fix for env dumps (2026-12-14) must not refuse env used to run a command"
   }
 ]

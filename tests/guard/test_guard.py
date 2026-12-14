@@ -28,6 +28,9 @@ ALLOW = [
     # arithmetic expansion is not a command name (timing a run)
     ("echo $(( ($(date +%s) - 1796901110) / 60 )) minutes; git status --short", F),
     ("echo $((1 + 2))", F), ('echo "elapsed $(( 10 / 2 )) min"', F), ("x=$((3*4)); echo done", F),
+    # env that runs a command, or only prints its help, dumps nothing
+    ("env FOO=1 make test", F), ("env -u HOME make test", F), ("env -i PATH=/bin make test > out.txt", F),
+    ("env FOO=1 make test 2>&1", F), ("env >out.txt make test", F), ("env --version", F), ("env --help", F),
     ("git status", F), ("git diff main...HEAD", F), ("git log main..HEAD --oneline", F),
     ("git add -A", F), ('git commit -m "msg"', F), (HEREDOC_COMMIT, F),
     ("git push -u origin feat/x", F), ("git push origin HEAD", F), ("git push", F),
@@ -109,6 +112,10 @@ DENY = [
     ("cat .env", F), ("cat backend/.env", F), ("cat ./.env.local", F), ("cp .env /tmp/x", F),
     ("source .env", F), ("grep KEY .env", F), ("head -n1 .env.production", F), ("cat < .env", F),
     ("cat <.env", F), ("docker run --env-file=.env x", F), ("printenv", F), ("env", F), ("cat .envrc", F),
+    # env with no command prints the environment, whatever options, assignments or redirects it has
+    ("env -0", F), ("env --null", F), ("env -v", F), ("env FOO=1", F), ("env -u HOME", F),
+    ("env > /tmp/x", F), ("env >/tmp/x", F), ("env 2>/dev/null", F), ("env 2>&1", F), ("env &> x", F),
+    ("env -0 >> x", F), ("env -0 | tr '\\0' '\\n'", F), ("echo $(env -0)", F), ('env -S "rm -rf x"', F),
     ("printenv HOME", F), ("printenv HARNESS_UNATTENDED GH_TOKEN", F), ("printenv GH_TOKEN HARNESS_UNATTENDED", F),
     ("printenv -0 HARNESS_UNATTENDED", F), ("printenv HARNESS_UNATTENDED; printenv", F),
     ("cat .env*", F), ("python -c \"print(open('.env').read())\"", F),

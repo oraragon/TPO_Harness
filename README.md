@@ -309,7 +309,7 @@ A guard hook (`scripts/guard.py`) checks every command and file access in config
 - merging or approving pull requests;
 - force pushes, and commits, merges or pushes on protected branches;
 - `rm -rf`, deploy and publish commands, destructive database commands;
-- reading `.env` files or anything in `deny_paths`, or printing environment variables with `printenv` (except `HARNESS_UNATTENDED`);
+- reading `.env` files or anything in `deny_paths`, or printing environment variables with `printenv` (except `HARNESS_UNATTENDED`) or with an `env` that runs no command;
 - pushing or opening a pull request before every gate has passed on the latest changes.
 
 **Know its limits.** It is a local safety net against mistakes, not a security boundary: it cannot see what a script does once run, and it does not apply to sessions without the plugin. For a real merge gate, turn on branch protection on GitHub. The harness also cannot limit spending; set that limit in your Anthropic account. To report a way around the guard, see [SECURITY.md](SECURITY.md).
