@@ -20,6 +20,11 @@ gates:
   build: make build
   # typecheck: make typecheck  # optional; add when the project has one
 
+# Optional. Runs one test file: the file's path is added after it. Unattended runs
+# may run this and the gates, nothing else. It is never evidence for a gate, so it
+# must stay outside `gates:`. Examples: npm test --   python3 -m pytest
+# test_file: npm test --
+
 # Optional. How a person sees a change running on their machine. Run from the
 # repo root or from any worktree. The skills only print it in their report; they
 # never start it. Leave it out if the project has no such command.
@@ -39,8 +44,8 @@ reviewers:
   #   - agent: security-reviewer
   #     paths: ["backend/**"]
 
-# Enforced by the workflow skills, not by Claude Code. There is no spend limit:
-# Claude Code cannot enforce one (see DESIGN.md section 8).
+# Enforced by the workflow skills, not by Claude Code. There is no spend limit
+# here: for `claude -p` runs, pass --max-budget-usd (see DESIGN.md section 8).
 limits:
   max_review_iterations: 3     # implement -> review -> fix loops before stopping
   max_minutes: 45              # wall-clock budget per task, checked between steps

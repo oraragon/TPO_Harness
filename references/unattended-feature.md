@@ -42,7 +42,7 @@ The time limit is wall time from the moment you post the plan (step 1), and noth
 3. Check that nothing exists yet, with `<prefix>` as `git.branch_prefix`: `git branch --list "<prefix><n>-*"`, `git ls-remote --heads origin "<prefix><n>-*"` and `git worktree list`. Any branch or worktree for this issue: stop (`exists`).
 4. Explore and write the plan as the skill says. Map every criterion to an automated test. Do not split or merge the issue. Stop here, before any branch, if a row of the table applies.
 5. Choose the slug `<n>-<a few words>`. Run `date +%s`: this is the start of the clock.
-6. Write the plan to `.claude/worktrees/<slug>.plan.md` in the main checkout. Its first line is exactly `Plan written by /harness:plan on <date>. Unattended run: no person approved this plan.`
+6. With the Write tool (it makes the folder), write the plan to `.claude/worktrees/<slug>.plan.md` in the main checkout. Its first line is exactly `Plan written by /harness:plan on <date>. Unattended run: no person approved this plan.`
 7. Post it: `gh issue comment <n> --body-file .claude/worktrees/<slug>.plan.md`. Do not wait for an answer; go on.
 
 ## Step 2: worktree
@@ -53,7 +53,7 @@ As in the skill. The plan file is already written and the clock already runs, so
 
 As in the skill, with these differences:
 
-- Tell the `implementer`: the only test, lint and build commands that are allowed are the gate commands, exactly as the config writes them; it may run those to check its work; it cannot install anything; it deletes files with `git rm` and renames them with `git mv`.
+- Tell the `implementer`: the only test, lint and build commands that are allowed are the gate commands, exactly as the config writes them, and, if the config has `test_file`, that command followed by the path of one test file (for the tests of the code it changed); it cannot install anything; it deletes files with `git rm` and renames them with `git mv`.
 - Tell every reviewer: run one command per Bash call (`git diff …`, then `git status` on its own), with no `;`, `&&`, pipes or redirections, or it is refused and the review misses the diff. If a reviewer reports that it could not see the diff, launch it again with that instruction; if it still cannot, stop (`failed`, `guard-denied`).
 - Run each gate as the plain command (`unattended.md`, "Commands").
 - When a limit stops the run, do not offer issues: put them in `followups`.

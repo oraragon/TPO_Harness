@@ -248,6 +248,15 @@ class TestUnattendedPush(unittest.TestCase):
         self.assertEqual(self.run_push(create, mode="default"), (None, None))
         self.assertEqual(self.run_push("gh issue comment 5 --body-file f"), (None, None))
 
+    def test_read_only_git_cannot_write_a_file_unattended(self):
+        # the profile allows `git diff *` and friends, and their --output option writes any file
+        for cmd in ("git diff --output=.harness/config.yaml", "git log --output x", "git show HEAD --output=x",
+                    "git -C sub diff --output=x"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.run_push(cmd)[0], "deny")
+                self.assertEqual(self.run_push(cmd, mode="default"), (None, None))
+        self.assertEqual(self.run_push("git diff --stat origin/main...HEAD"), (None, None))
+
     def test_no_branch_prefix_means_no_push(self):
         for prefix in ("", None):
             with self.subTest(prefix=prefix):

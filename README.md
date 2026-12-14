@@ -293,9 +293,12 @@ The permissions for it: `/harness:init --headless-profile` writes `.claude/setti
 
 ```
 HARNESS_UNATTENDED=1 claude -p "/harness:feature --unattended 12" \
-  --permission-mode dontAsk --settings .claude/settings.unattended.json
+  --permission-mode dontAsk --settings .claude/settings.unattended.json \
+  --max-budget-usd 5
 ```
 
+- `--max-budget-usd` (the amount is an example) caps what one run may spend. A run cut off by it, or by a usage limit, ends with `is_error` in `claude`'s own output and may write no result file: treat a missing result as a failed run.
+- Without `HARNESS_UNATTENDED=1`, `--unattended` stops with a message and does nothing.
 - Nobody can answer a prompt, so whatever the profile and the project's settings do not allow is refused.
 - A `--settings` file is added to the project's settings, and an `ask` rule wins over an `allow` rule. `init` therefore removes `Bash(git push *)` from the `ask` list of a project that gets the profile, and the guard asks before each push instead. In a session without the plugin, such a project no longer asks.
 - With `HARNESS_UNATTENDED=1` and `--permission-mode dontAsk` the guard does not ask: it allows `git push -u origin <branch_prefix>…` and refuses every other push. Gate evidence, protected branches and the rest still apply.
@@ -320,6 +323,7 @@ The settings you are most likely to change:
 | `gates.test` | Required. Must exit 0 |
 | `gates.lint`, `gates.build`, `gates.typecheck` | Optional. Leave out what you do not have; it is reported as "not configured" |
 | `run` | Optional. A command to try the result; printed in reports, never run |
+| `test_file` | Optional. Runs one test file (its path is added after), for unattended runs; never counts as a gate |
 | `reviewers.project` | Your own reviewer agents, run when matching files change |
 | `limits.max_review_iterations`, `limits.max_minutes` | When a skill gives up |
 | `git.protected_branches` | Branches agents can never commit or push to |
@@ -337,7 +341,7 @@ A guard hook (`scripts/guard.py`) checks every command and file access in config
 
 It also asks you to confirm every `git push`.
 
-**Know its limits.** It is a local safety net against mistakes, not a security boundary: it cannot see what a script does once run, and it does not apply to sessions without the plugin. For a real merge gate, turn on branch protection on GitHub. The harness also cannot limit spending; set that limit in your Anthropic account. To report a way around the guard, see [SECURITY.md](SECURITY.md).
+**Know its limits.** It is a local safety net against mistakes, not a security boundary: it cannot see what a script does once run, and it does not apply to sessions without the plugin. For a real merge gate, turn on branch protection on GitHub. The harness also does not limit spending: set that limit in your Anthropic account, and for unattended runs with `--max-budget-usd`. To report a way around the guard, see [SECURITY.md](SECURITY.md).
 
 Each run keeps a log of its gate runs, commits, pushes and refusals in `.claude/worktrees/<name>.run.jsonl`.
 

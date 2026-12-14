@@ -474,6 +474,8 @@ def git_rule(args: List[str], ctx: Ctx) -> None:
     flags = flags_of(rest)
     pos = [a for a in rest if not a.startswith("-")]
 
+    if sub in ("diff", "log", "show") and ctx.unattended and any(f.split("=")[0] == "--output" for f in flags):
+        raise Deny("git %s --output writes a file; unattended runs only read with it" % sub)
     if sub == "push":
         for f in flags:
             if f.startswith("--force") or f in ("--mirror", "--all", "--delete", "--prune"):

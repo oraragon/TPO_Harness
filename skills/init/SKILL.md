@@ -83,7 +83,7 @@ Find the plugin's templates: they are in the plugin root, two levels above this 
 - `git config user.name` and `user.email` (local and global). Propose `git.author_name` and `git.author_email`, and ask which identity the agent should use. Warn that deployment platforms may refuse builds when the commit author has no access to the project.
 - The language of commits and docs: infer from `CLAUDE.md`, `README` and `git log -n 20 --format=%s`, then ask.
 - `git.base_branch` (ask if there are two candidates) and `git.branch_prefix` (follow existing branch naming).
-- Limits: propose `max_review_iterations: 3` and `max_minutes: 45`. Remind the user that Claude Code cannot enforce a spend limit.
+- Limits: propose `max_review_iterations: 3` and `max_minutes: 45`. Remind the user that the harness enforces no spend limit; only a `claude -p` run can be capped, with `--max-budget-usd`.
 - `reviewers.blocking_severities`: ask which severity labels the project's reviewers use, in their language.
 
 ## 8. Report and proposal
@@ -142,7 +142,7 @@ The permissions of a run that another program starts with `claude -p`, where nob
    - `<branch_prefix>`: the value of `git.branch_prefix`.
    - `<plugin_root>`: the absolute path of the plugin root (the folder that holds `templates/`). If that path contains a version number, put `*` in its place, so an update does not break the rule. `Read(/<plugin_root>/**)` must end up starting with `//`, which means an absolute path.
    - `Bash(<gates.test>)` and the other gate entries: each configured gate command exactly as in the config. Remove the entries of gates that are not configured.
-   - Add nothing broader: no rule for a whole tool, `git *`, `gh *` or an interpreter. Targeted test commands are the user's choice; ask.
+   - `<test_file>`: the config's `test_file`, the command that runs one test file (for example `npm test --` or `python3 -m unittest`). If the config has none, propose one for the stack, with the user's yes add it to the config, outside `gates:`, and prove it runs one file; if there is none that fits, remove the entry. The rule ends in `*`, so never propose `make`, `npm run` or a bare interpreter: the rest of the command line would be free.\n   - Add nothing broader: no rule for a whole tool, `git *`, `gh *` or an interpreter.
 2. Remove `Bash(git push *)` from the `ask` list of the project's `.claude/settings.json`. This is the one case where you remove an existing entry: show the diff, say why, and wait for the user's yes. An `ask` rule wins over any `allow` rule, so with it an unattended run can never push. The harness guard still asks before every push in other sessions. Say plainly what is lost: in a session without the plugin, or with a version of it older than this one, nothing asks before a push. If the user says no, do not install the profile.
 3. An `ask` rule for `git push` in `.claude/settings.local.json` or in the user's own settings blocks the run too. Report it; do not edit those files.
 4. Add `.claude/settings.unattended.json` to `.gitignore`: it holds a path of this machine.

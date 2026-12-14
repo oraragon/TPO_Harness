@@ -309,8 +309,10 @@ def unattended_switch_needs_the_flag_and_the_variable(p):
     with open(os.path.join(ROOT, "references", "unattended.md"), encoding="utf-8") as fh:
         rules = fh.read()
     check("only when **both**" in rules, "references/unattended.md must require both the flag and the variable")
-    check("Either one alone" in rules and "exactly as it does without unattended mode" in rules,
-          "references/unattended.md must say that one alone changes nothing")
+    check("The variable without the flag" in rules and "exactly as it does without unattended mode" in rules,
+          "references/unattended.md must say that the variable alone changes nothing")
+    check("The flag without the variable" in rules and "stop" in rules.split("The flag without the variable")[1][:200],
+          "references/unattended.md must say that the flag alone stops the run")
     command = "printenv HARNESS_UNATTENDED"
     check("`%s`" % command in rules, "the rules must name the command %r" % command)
     check(p.guard(command) == ("", ""), "the guard must allow the switch check: %r" % (p.guard(command),))
@@ -432,7 +434,8 @@ def feature_skill_reads_the_unattended_rules_only_when_the_mode_is_on():
     text = dict(skill_texts())["feature"]
     head = re.split(r"^## ", text, flags=re.M)[0]
     for part in ("--unattended", "printenv HARNESS_UNATTENDED", "references/unattended.md",
-                 "references/unattended-feature.md", "exactly as without"):
+                 "references/unattended-feature.md", "does not print `1`, stop",
+                 "Without the flag"):
         check(part in head, "skills/feature must say %r before its steps" % part)
 
 

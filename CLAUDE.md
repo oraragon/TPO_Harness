@@ -35,4 +35,4 @@ The plugin/marketplace format was verified against the official docs on 2026-11-
 
 Pilot 1 (project AT) has a local merge gate only (deny rules plus hooks) (DESIGN.md 8b). Do not describe it as protected, and do not enable unattended runs against it.
 
-Spend limits cannot be enforced inside Claude Code; do not claim they are. Only iteration (`maxTurns`, loop caps) and time limits can be enforced in the harness.
+The harness enforces no spend limit; do not claim it does. It enforces only iterations (`maxTurns`, loop caps) and time. The one spend cap is Claude Code's `--max-budget-usd`, which whoever starts a `claude -p` run passes; interactive sessions have none.

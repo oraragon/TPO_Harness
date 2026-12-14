@@ -306,6 +306,19 @@ class TestOptionalGates(unittest.TestCase):
         self.assertEqual(runlog.gates_status(p.wt, p.cfg), (True, ""))
 
 
+class TestOneTestFile(unittest.TestCase):
+    """`test_file` runs part of the tests, so it is never evidence for a gate."""
+
+    def test_it_is_not_a_gate(self):
+        with tempfile.TemporaryDirectory() as d:
+            cfg = os.path.join(d, "config.yaml")
+            with open(cfg, "w") as fh:
+                fh.write("gates:\n  test: npm test\ntest_file: npm test --\n")
+            gates = runlog.config_gates(cfg)
+            self.assertEqual(gates, {"test": "npm test"})
+            self.assertEqual(runlog.classify("npm test -- src/a.test.ts", gates), [])
+
+
 class TestGuardRule(unittest.TestCase):
     def setUp(self):
         self.p = Project()
