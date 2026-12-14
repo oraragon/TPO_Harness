@@ -131,11 +131,12 @@ class TestScaffold(Case):
             self.assertNotIn("{{", read(self.project, path), path)
         self.assertEqual(json.loads(read(self.project, "package.json"))["name"], "lab-game-x")
         config = read(self.project, ".harness", "config.yaml")
-        for line in ("  base_branch: development", "  protected_branches: [main]", "  test: npm test",
+        for line in ("  base_branch: development", "  protected_branches: [main, development]", "  test: npm test",
                      "  typecheck: npx tsc --noEmit", "  max_review_iterations: 4", "  max_minutes: 30",
                      '  author_email: "person@example.invalid"'):
             self.assertIn(line + "\n", config)
         template = json.loads(read(ROOT, "templates", "settings.json"))
+        template["permissions"]["deny"].append("Bash(git push * development)")
         self.assertEqual(json.loads(read(self.project, ".claude", "settings.json")), template)
         self.assertIn(".claude/worktrees/\n", read(self.project, ".gitignore"))
         claude = read(self.project, "CLAUDE.md")
@@ -175,6 +176,24 @@ class TestScaffold(Case):
                      'Bash(python3 "%s/scripts/result.py" write *)' % ROOT):
             self.assertIn(rule, allow)
         self.assertNotIn(".claude/settings.unattended.json", self.git("ls-files"))
+        settings = json.loads(read(self.project, ".claude", "settings.json"))["permissions"]
+        self.assertEqual(json.loads(text)["permissions"]["deny"], settings["deny"])
+
+    def guard(self, command):
+        payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": self.project,
+                   "permission_mode": "default"}
+        env = dict(self.env, CLAUDE_PROJECT_DIR=self.project)
+        done = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "guard.py")],
+                              input=json.dumps(payload), env=env, capture_output=True, text=True, check=True)
+        return json.loads(done.stdout or "{}").get("hookSpecificOutput", {}).get("permissionDecision", "allow")
+
+    def test_the_guard_refuses_direct_work_on_development(self):
+        self.scaffold()
+        self.assertEqual(self.git("branch", "--show-current"), "development")
+        for command in ("git commit -m x", "git merge main", "git push origin development",
+                        "git push origin harness/x:development"):
+            with self.subTest(command=command):
+                self.assertEqual(self.guard(command), "deny")
 
 
 class TestFailures(Case):

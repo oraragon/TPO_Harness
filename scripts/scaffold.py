@@ -106,13 +106,15 @@ def preflight(args, result):
 
 def project_settings(headless):
     settings = json.loads(read(TEMPLATES, "settings.json"))
+    # The template already denies a push to main; `development` is protected too.
+    settings["permissions"]["deny"].append("Bash(git push * development)")
     if headless:
         # An `ask` rule wins over the profile's `allow`; the guard asks before a push instead.
         del settings["permissions"]["ask"]
-    return json.dumps(settings, indent=2) + "\n"
+    return settings
 
 
-def unattended_profile(stack):
+def unattended_profile(stack, deny):
     # A rule that names a version of the plugin would stop matching after an update.
     plugin = "/".join("*" if re.fullmatch(r"\d+\.\d+\.\d+", part) else part for part in ROOT.split(os.sep))
     values = {"<plugin_root>": plugin, "<branch_prefix>": stack["branch_prefix"],
@@ -125,7 +127,7 @@ def unattended_profile(stack):
             rule = rule.replace(key, value)
         if "<gates." not in rule:  # a gate this stack does not have
             rules.append(rule)
-    profile["permissions"]["allow"] = rules
+    profile["permissions"].update(deny=deny, allow=rules)
     return json.dumps(profile, indent=2) + "\n"
 
 
@@ -144,9 +146,11 @@ def generate(args, stack, author, path):
     write(os.path.join(path, ".harness", "config.yaml"), config)
     section = re.sub(r"\n<!--.*?-->\n", "", read(TEMPLATES, "CLAUDE.md"), flags=re.S)
     write(os.path.join(path, "CLAUDE.md"), fill(read(source, "CLAUDE.md"), values) + "\n" + section)
-    write(os.path.join(path, ".claude", "settings.json"), project_settings(args.headless_profile))
+    settings = project_settings(args.headless_profile)
+    write(os.path.join(path, ".claude", "settings.json"), json.dumps(settings, indent=2) + "\n")
     if args.headless_profile:
-        write(os.path.join(path, ".claude", "settings.unattended.json"), unattended_profile(stack))
+        write(os.path.join(path, ".claude", "settings.unattended.json"),
+              unattended_profile(stack, settings["permissions"]["deny"]))
 
 
 def check_gates(stack, path, result):

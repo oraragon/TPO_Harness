@@ -24,7 +24,7 @@ limits:
 git:
   base_branch: development
   branch_prefix: {{branch_prefix}}
-  protected_branches: [main]
+  protected_branches: [main, development]
   author_name: "{{author_name}}"
   author_email: "{{author_email}}"
 
