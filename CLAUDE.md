@@ -24,9 +24,10 @@ A reusable multi-agent harness, packaged as a Claude Code plugin, that other pro
 - **Orchestration:** the Claude session in the project is the orchestrator. Subagents start with clean context, return a summary, and cannot spawn other subagents. Use hooks and skills for what must always happen; use model judgment only for what may vary.
 - **Verification over trust:** "done" is decided by tests, lint, type-check and an independent read-only reviewer, not by the implementing agent.
 - **Least privilege:** each agent gets only the tools it needs.
-- **Safety defaults:** agents open PRs only. Forbidden or approval-required: `rm -rf`, force-push, push to main, deploy, touching `.env`, destructive DB operations, production access. No secrets in any repo.
+- **Safety defaults:** agents open PRs only. The one decided exception (2026-12-14, not built; DESIGN.md 9a) is automatic merge into `development`, enforced by GitHub rulesets, never by a prompt. Merging into `main` is the owner's. Forbidden or approval-required: `rm -rf`, force-push, push to main, deploy, touching `.env`, destructive DB operations, production access. No secrets in any repo.
 - **Do not** add the harness as a submodule or copy it into projects (version drift). Distribute via the plugin/marketplace.
-- **Non-goals for now:** a custom orchestration runtime and fully autonomous merge/deploy.
+- **Non-goals for now:** a custom orchestration runtime and fully autonomous merge/deploy. Unattended runs and auto-merge into `development` only are in scope (DESIGN.md 9a); merge into `main` and deploy are not.
+- **Unattended mode must not change interactive use:** skills behave as today unless it is switched on.
 
 ## Plugin format
 

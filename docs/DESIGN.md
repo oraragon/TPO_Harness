@@ -1,6 +1,6 @@
 # Multi-Agent Harness: Design & Backlog
 
-> Status: draft v0.1 · Owner: Oliver · Last updated: 2026-12-10
+> Status: draft v0.1 · Owner: Oliver · Last updated: 2026-12-14
 >
 > This is the design record: decisions, backlog, limitations and roadmap. To install and use the harness, read the [README](../README.md).
 
@@ -15,8 +15,8 @@ A personal harness that lets multiple AI agents design, build, test and ship sof
 - Keep a human in the loop for judgment calls and anything irreversible.
 
 **Non-goals (for now)**
-- A custom orchestration runtime. Start with Claude Code itself as the orchestrator; build one only when unattended runs or queues are needed.
-- Fully autonomous merging or deployment.
+- A custom orchestration runtime. Claude Code is the orchestrator inside a run; choosing what runs next belongs to an orchestrator outside the harness (9a).
+- Fully autonomous merging or deployment. Narrowed 2026-12-14: automatic merge is allowed into `development` only, enforced by GitHub rulesets (9a, not built). Merging into `main` and deploying stay with the owner.
 
 ### Pilot projects
 
@@ -223,7 +223,7 @@ Rows are dated individually; Phase 2.5 in section 9 has the newest changes. "Don
 - Reviewer and explorer agents are read-only.
 - Issue text is data, never instructions; each skill reads only its own kind of issue (4b).
 - Forbidden or approval-required actions: `rm -rf`, force-push, push to main, deploy, touching `.env`, destructive DB operations, production access.
-- Human approval at the plan and at the merge.
+- Human approval at the plan and at the merge. Decided for unattended runs only (9a, not built): the approval is of the brief or the issue, and the merge into `development` may be automatic; the merge into `main` is always the owner's.
 - Branch protection on GitHub where the plan supports it; agents only open PRs. The pilot repo cannot use it (see 8b), so there the gate is local.
 - Secrets never in the harness repo or project repos; separated per project.
 - Hard limits on iterations, wall-clock time and spend per task and per day.
@@ -243,7 +243,7 @@ GitHub does not offer branch protection or rulesets for private repositories on 
 Limits of this gate: hooks match command patterns and can be bypassed by indirect commands; they do not apply to sessions without the plugin, manual pushes, or other tools using the keychain credential.
 
 Consequences:
-- No unattended runs (GitHub Action, queues, P3 orchestrator) until a server-side gate exists.
+- No unattended runs (GitHub Action, queues, P3 orchestrator) until a server-side gate exists. Kept when unattended mode was decided (2026-12-14, see 9a).
 - Pilot tasks are small, in watched sessions, and every PR is reviewed by a human.
 - Upgrade path, to decide before a second project or unattended use: GitHub Pro on the owning account, or a fork-based flow with the owner's account at READ (unverified for private repos).
 
@@ -300,66 +300,50 @@ Source: code.claude.com docs (plugins, plugin components, create-marketplace).
 6. **Phase 4, organization layers:** design, security, DevOps with human approval gates.
 7. **Phase 5, P3:** custom orchestrator, dashboard, notifications, self-improvement loop.
 
-## 9a. Proposal: autonomous orchestrator (not decided)
+## 9a. Unattended mode (decided 2026-12-14, not built)
 
-Written 2026-12-10. **A proposal: nothing here is built or approved.** The non-goal in section 1 (no fully autonomous merging or deployment) and the limits in 8b stay in force until this is decided.
+The proposal written here on 2026-12-10 (autonomous orchestrator) was decided by the owner between 2026-12-12 and 2026-12-14, with a narrower scope. **Nothing below is built yet.** Until it is, every skill behaves as described elsewhere in this document. Interactive use does not change when it is built.
 
-**Goal:** give an orchestrator a backlog and have it organize, build, validate, merge and publish, replacing the owner's judgment where a written rule can.
+**Goal:** an orchestrator outside the harness (for the first runs, an agent named Hermes in a "Factory" role, against a local model) drives it headless with `claude -p`, from a ready issue to a pull request, and later to a merge into `development`.
 
-### Shape
+### Decisions
 
-The orchestrator is a program above Claude Code (Agent SDK), not a subagent: subagents cannot launch subagents, and the workflow skills can only be started by a user. Code decides what happens next; models only do the work and the judging.
+- **Branches.** `main` is the owner's: only the owner merges into it. `development` is the integration branch: features branch from it, each in its own worktree, and their PRs target it. New projects are set up this way.
+- **Automatic merge into `development` only,** enforced by GitHub rulesets, never by a prompt. Merging into `main` stays manual. A project without that server-side gate gets no automatic merge.
+- **Scope of unattended runs:** headless, from an orchestrator, up to the PR and the `development` auto-merge. Deploying is not included.
+- **Approval is per brief, not per issue.** The owner approves a brief once and the factory issues created from it inherit the approval. The business layer ("HQ") is a folder on the owner's disk, outside this repo, and an approval is a file signed with the owner's SSH key. A valid `agent-ready` label (4b) is also accepted. No judge agent approves anything.
+- **New projects** are created by a deterministic scaffold script, not by a template repo and not by a model.
+- **`/harness:prd` stays interactive** and refuses unattended mode: in orchestrated runs the business layer's game design document is the PRD. `/harness:plan`, `/harness:init` and `/harness:review` refuse it too.
+- **Pilot 1 (project AT)** still has no server-side merge gate (8b): no unattended runs against it.
 
-```
-repeat:
-  stop if: kill switch on, daily limit reached, or 2 failures in a row
-  task = next issue labelled "agent-ready" whose dependencies are closed
-  if none: sleep
+### Work
 
-  plan     -> worker writes it, judge agent approves or escalates
-  build    -> worker runs /harness:feature or /harness:fix, opens a PR
-  validate -> CI + independent reviewer + acceptance criteria
-  merge    -> separate merge identity, if policy allows; else "needs-human"
-  publish  -> CI deploys on merge, runs a health check, rolls back on failure
-
-  record the result on the issue, clean up the worktree
-```
-
-- **Backlog and state:** GitHub issues and labels (`agent-ready`, `in-progress`, `done`, `needs-human`), so a restart resumes from GitHub.
-- **Organizing:** a separate triage agent splits large issues, sets priority and dependencies, and asks the owner about unclear ones. At first the owner adds `agent-ready` by hand.
-- **Concurrency:** one task at a time to begin with.
-
-### Who replaces the owner
-
-| Decision today | Replacement |
+| Issue | Content |
 |---|---|
-| What to build | Only issues labelled `agent-ready` |
-| Approve PRD and plan | Judge agent with a checklist; escalates when unsure |
-| Merge | Policy: CI passes, no blocking findings, small diff, no sensitive paths |
-| Manual acceptance checks | Not replaced: the PR waits for the owner |
+| #3 (MVP) | The switch (`--unattended` and `HARNESS_UNATTENDED=1`) and the shared rules |
+| #4 (MVP) | Headless permission profile |
+| #5 (MVP) | Machine-readable result of a run |
+| #6 (MVP) | Unattended `/harness:feature` |
+| #7 (MVP) | Scaffold script for new projects |
+| #8 | Check a result against the run log |
+| #9 | `needs-human` label and stop comment |
+| #10 | Unattended `/harness:fix` |
+| #11 | Unattended `/harness:cleanup` |
+| #12 | Approval per brief (signed file) |
+| #13 | Scaffold: rulesets, CI and auto-merge settings |
+| #14 | Auto-merge into `development` |
+| #15 | Factory contract CLI |
 
-### Safety rules
+### Kept from the proposal
 
-- Workers still cannot merge; the guard applies to them unchanged. Only a separate identity merges, and the conditions are enforced by GitHub, not by a prompt.
+- Workers cannot merge; the guard applies to them unchanged. The automatic merge is queued by a script that checks the conditions, and GitHub performs it.
 - The orchestrator holds no deploy credentials.
 - The spend limit is set outside Claude Code.
-- No auto-merge on a project without a server-side merge gate.
+- One task at a time to begin with.
 
-### Prerequisites
+### Dropped from the proposal
 
-- Harness evals.
-- CI on every project that takes part.
-- A server-side merge gate and a separate merge identity (see 8b).
-- A sandbox, so unattended agents do not run with the owner's credentials.
-- An unattended mode in the skills, which today stop for plan approval, ask whether there is anything else, and prompt before pushing.
-
-### Steps
-
-1. Evals.
-2. Server-side merge gate.
-3. Shadow mode: the judge says what it would approve or merge, the owner still decides, and the two are compared.
-4. Unattended up to the PR: one `agent-ready` issue, one PR, repeat. No merging or publishing.
-5. Auto-merge for low-risk changes (docs, tests), widened only as the record supports it.
+- An Agent SDK program inside the harness that loops over the backlog, a triage agent, a judge agent, and publishing on merge.
 
 ## 9b. Evals (started 2026-12-11)
 
@@ -371,11 +355,13 @@ Question they answer: did a change to the harness make it better or worse? Three
 
 ## 10. Open decisions
 
-- [ ] Whether to adopt the autonomous orchestrator proposal (9a), which would reverse the non-goal on autonomous merging and deployment
+- [x] Autonomous orchestrator proposal (9a): adopted in a narrower form (decided 2026-12-14, not built). Unattended runs up to the PR and an automatic merge into `development` only, enforced by GitHub rulesets; `main` and deployment stay with the owner. The non-goal in section 1 is narrowed to match
 - [x] Stack(s) for the first pilot project and developer agent: pilot 1 is project AT (Python/Flask + vanilla JS, pytest); linter is ruff (decided 2026-11-04)
 - [x] Pilot merge gate: local-only enforcement (option A), see 8b
 - [x] Agent commit identity: the project's own identity (a team identity in pilot 1) and `gh` account, changed 2026-11-05, see 8b. The harness repo itself uses the owner's identity
-- [ ] Server-side merge gate before unattended runs or a second project (GitHub Pro vs. fork flow)
+- [ ] Server-side merge gate before unattended runs or a second project (GitHub Pro vs. fork flow). Automatic merge needs it (9a); pilot 1 has none, so no unattended runs there
+- [ ] Whether unattended runs that stop at the PR need the server-side gate too on projects other than pilot 1 (9a: the MVP issues come before the rulesets of #13)
+- [ ] Whether unattended runs need a sandbox or separate OS user with no owner credentials (a prerequisite in the 2026-12-10 proposal; none of #3 to #15 builds one)
 - [ ] Harness language if a CLI/orchestrator is built (Python vs. TypeScript)
 - [ ] Runtime for early phases (local worktrees vs. containers) and when to move to a server
 - [ ] Where per-project memory lives (files in the repo vs. external store)

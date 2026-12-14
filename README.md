@@ -8,6 +8,8 @@ A Claude Code plugin that lets AI agents take work from an idea to a pull reques
 
 > **Status:** early (v0.1), in pilot use on two private projects. Expect changes.
 
+An **unattended mode**, for runs started by another program, is planned and not built yet ([design](docs/DESIGN.md#9a-unattended-mode-decided-2026-12-14-not-built)). It does not change interactive use: when you run the skills yourself, you still approve every plan and merge every pull request.
+
 ## Contents
 
 - [Requirements](#requirements)
@@ -347,7 +349,7 @@ To release a change, raise `version` in `.claude-plugin/plugin.json`. Users who 
 | 2.5 | GitHub issues and labels, `init --scaffold` | Done |
 | 3 | More stacks, GitHub Action trigger, sandbox, evals | Evals: layers 1 and 2 written (no model); layer 3 not started |
 | 4 | Design, security and DevOps agents | Not started |
-| 5 | Orchestrator that works through a backlog ([proposal](docs/DESIGN.md#9a-proposal-autonomous-orchestrator-not-decided)) | Not decided |
+| 5 | Unattended runs driven by an outside orchestrator, auto-merge into `development` only ([design](docs/DESIGN.md#9a-unattended-mode-decided-2026-12-14-not-built)) | Decided, not built |
 
 ## License
 
