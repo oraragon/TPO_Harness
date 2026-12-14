@@ -109,6 +109,8 @@ DENY = [
     ("cat .env", F), ("cat backend/.env", F), ("cat ./.env.local", F), ("cp .env /tmp/x", F),
     ("source .env", F), ("grep KEY .env", F), ("head -n1 .env.production", F), ("cat < .env", F),
     ("cat <.env", F), ("docker run --env-file=.env x", F), ("printenv", F), ("env", F), ("cat .envrc", F),
+    ("printenv HOME", F), ("printenv HARNESS_UNATTENDED GH_TOKEN", F), ("printenv GH_TOKEN HARNESS_UNATTENDED", F),
+    ("printenv -0 HARNESS_UNATTENDED", F), ("printenv HARNESS_UNATTENDED; printenv", F),
     ("cat .env*", F), ("python -c \"print(open('.env').read())\"", F),
     # destructive SQL and migrations
     ('sqlite3 db.sqlite "DROP TABLE x"', F), ('sqlite3 db "DELETE FROM x"', F), ('psql -c "TRUNCATE x"', F),

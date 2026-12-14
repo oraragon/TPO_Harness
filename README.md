@@ -8,7 +8,7 @@ A Claude Code plugin that lets AI agents take work from an idea to a pull reques
 
 > **Status:** early (v0.1), in pilot use on two private projects. Expect changes.
 
-An **unattended mode**, for runs started by another program, is planned and not built yet ([design](docs/DESIGN.md#9a-unattended-mode-decided-2026-12-14-not-built)). It does not change interactive use: when you run the skills yourself, you still approve every plan and merge every pull request.
+An **unattended mode**, for runs started by another program, is being built: no skill can run unattended yet ([design](docs/DESIGN.md#9a-unattended-mode-decided-2026-12-14-being-built)). It does not change interactive use: when you run the skills yourself, you still approve every plan and merge every pull request.
 
 ## Contents
 
@@ -134,6 +134,8 @@ For a bug: open an issue, label it `harness:bug`, and run `/harness:fix 15`.
 ## Skills
 
 Only you can start a skill, and no skill ever merges. In the parameters, `<…>` is required and `[…]` is optional.
+
+`/harness:prd`, `/harness:plan`, `/harness:init` and `/harness:review` are interactive only: given `--unattended` as the first word, they say so and stop.
 
 | Skill | Parameters | Result |
 |---|---|---|
@@ -307,7 +309,7 @@ A guard hook (`scripts/guard.py`) checks every command and file access in config
 - merging or approving pull requests;
 - force pushes, and commits, merges or pushes on protected branches;
 - `rm -rf`, deploy and publish commands, destructive database commands;
-- reading `.env` files or anything in `deny_paths`;
+- reading `.env` files or anything in `deny_paths`, or printing environment variables with `printenv` (except `HARNESS_UNATTENDED`);
 - pushing or opening a pull request before every gate has passed on the latest changes.
 
 **Know its limits.** It is a local safety net against mistakes, not a security boundary: it cannot see what a script does once run, and it does not apply to sessions without the plugin. For a real merge gate, turn on branch protection on GitHub. The harness also cannot limit spending; set that limit in your Anthropic account. To report a way around the guard, see [SECURITY.md](SECURITY.md).
@@ -349,7 +351,7 @@ To release a change, raise `version` in `.claude-plugin/plugin.json`. Users who 
 | 2.5 | GitHub issues and labels, `init --scaffold` | Done |
 | 3 | More stacks, GitHub Action trigger, sandbox, evals | Evals: layers 1 and 2 written (no model); layer 3 not started |
 | 4 | Design, security and DevOps agents | Not started |
-| 5 | Unattended runs driven by an outside orchestrator, auto-merge into `development` only ([design](docs/DESIGN.md#9a-unattended-mode-decided-2026-12-14-not-built)) | Decided, not built |
+| 5 | Unattended runs driven by an outside orchestrator, auto-merge into `development` only ([design](docs/DESIGN.md#9a-unattended-mode-decided-2026-12-14-being-built)) | Being built |
 
 ## License
 

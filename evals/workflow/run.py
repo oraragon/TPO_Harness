@@ -295,6 +295,40 @@ def skills_and_agents_point_to_files_that_exist():
     check(count > 0, "no plugin paths found at all; the pattern is probably wrong")
 
 
+INTERACTIVE_ONLY = ("init", "plan", "prd", "review")
+REFUSAL = "**Never unattended.** If the first word of the arguments above is `--unattended`"
+
+
+@scenario
+@with_project
+def unattended_switch_needs_the_flag_and_the_variable(p):
+    """The shared rules ask for both, and the guard lets the skills read that one variable only."""
+    with open(os.path.join(ROOT, "references", "unattended.md"), encoding="utf-8") as fh:
+        rules = fh.read()
+    check("only when **both**" in rules, "references/unattended.md must require both the flag and the variable")
+    check("Either one alone" in rules and "exactly as it does without unattended mode" in rules,
+          "references/unattended.md must say that one alone changes nothing")
+    command = "printenv HARNESS_UNATTENDED"
+    check("`%s`" % command in rules, "the rules must name the command %r" % command)
+    check(p.guard(command) == ("", ""), "the guard must allow the switch check: %r" % (p.guard(command),))
+    for other in ("printenv", "printenv HOME", command + " GH_TOKEN"):
+        check(p.guard(other)[0] == "deny", "%r must stay denied" % other)
+
+
+@scenario
+def skills_that_decide_what_to_build_refuse_unattended():
+    """prd, plan, init and review stop on --unattended before their first step; no other skill has that rule."""
+    for name, text in skill_texts():
+        head = re.split(r"^## ", text, flags=re.M)[0]
+        if name in INTERACTIVE_ONLY:
+            check(REFUSAL in head, "skills/%s does not refuse --unattended before its steps" % name)
+            line = next(x for x in head.splitlines() if REFUSAL in x)
+            for part in ("one line", "stop", "run no tool", "change nothing"):
+                check(part in line, "skills/%s: the refusal must say %r" % (name, part))
+        else:
+            check(REFUSAL not in text, "skills/%s must not refuse unattended mode" % name)
+
+
 def run_all(selected=None):
     results = []
     for fn in SCENARIOS:

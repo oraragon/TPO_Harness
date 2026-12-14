@@ -719,7 +719,8 @@ def analyze(words: List[str], cmd: Cmd, ctx: Ctx, depth: int = 0) -> None:
         if path_denied(word, ctx.deny_paths):
             raise Deny("access to a protected directory is not allowed (deny_paths)")
 
-    if exe == "printenv":
+    # HARNESS_UNATTENDED is the switch of unattended mode (references/unattended.md), not a secret.
+    if exe == "printenv" and args != ["HARNESS_UNATTENDED"]:
         raise Deny("dumping the environment can leak secrets")
     if exe == "git":
         git_rule(args, ctx)

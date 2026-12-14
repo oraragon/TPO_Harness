@@ -8,6 +8,8 @@ argument-hint: [--scaffold] [optional notes about the project]
 
 Arguments from the user: **$ARGUMENTS**
 
+**Never unattended.** If the first word of the arguments above is `--unattended`, reply in one line that `/harness:init` is interactive only, because deciding what to build stays with a person, and stop: run no tool and change nothing.
+
 If they include `--scaffold`, you are in **scaffold mode**: follow every step below, with the changes in "Scaffold mode". Anything else is notes about the project. Without `--scaffold`, never create tests, fakes or source files.
 
 You prepare the project in the current directory to be worked on by the harness. You first inspect, then report, then propose, and only after approval you write files. You decide nothing the project must decide: ask.
