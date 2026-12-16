@@ -114,7 +114,7 @@ def project_settings(headless):
     return settings
 
 
-def unattended_profile(stack, deny):
+def unattended_profile(stack, deny, author):
     # A rule that names a version of the plugin would stop matching after an update.
     plugin = "/".join("*" if re.fullmatch(r"\d+\.\d+\.\d+", part) else part for part in ROOT.split(os.sep))
     values = {"<plugin_root>": plugin, "<branch_prefix>": stack["branch_prefix"],
@@ -128,6 +128,10 @@ def unattended_profile(stack, deny):
         if "<gates." not in rule:  # a gate this stack does not have
             rules.append(rule)
     profile["permissions"].update(deny=deny, allow=rules)
+    # The commit identity travels in the environment, so the commit rule needs no `-c` before the subcommand.
+    for key, value in profile["env"].items():
+        profile["env"][key] = value.replace("<git.author_name>", author["author_name"]) \
+                                   .replace("<git.author_email>", author["author_email"])
     return json.dumps(profile, indent=2) + "\n"
 
 
@@ -150,7 +154,7 @@ def generate(args, stack, author, path):
     write(os.path.join(path, ".claude", "settings.json"), json.dumps(settings, indent=2) + "\n")
     if args.headless_profile:
         write(os.path.join(path, ".claude", "settings.unattended.json"),
-              unattended_profile(stack, settings["permissions"]["deny"]))
+              unattended_profile(stack, settings["permissions"]["deny"], author))
 
 
 def check_gates(stack, path, result):

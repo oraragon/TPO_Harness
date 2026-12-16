@@ -451,6 +451,34 @@ def require_unattended_push(global_args: List[str], rest: List[str], ctx: Ctx) -
                    % (prefix or "<branch_prefix>"))
 
 
+# Options before the subcommand that unattended runs may use. Every other one (`-c core.fsmonitor=...`,
+# `--exec-path`, `--git-dir`, `--config-env`, ...) can make git run a program or read other settings.
+UNATTENDED_GIT_CONFIG_KEYS = ("user.name", "user.email")
+UNATTENDED_GIT_FLAGS = ("--no-pager", "--no-optional-locks", "-P", "--no-replace-objects")
+# Variables that change what git runs or which settings it reads.
+RISKY_GIT_ENV = re.compile(r"^(GIT_CONFIG\w*|GIT_EXEC_PATH|GIT_DIR|GIT_WORK_TREE|GIT_SSH\w*|GIT_ASKPASS|"
+                           r"GIT_EXTERNAL_DIFF|GIT_PAGER|GIT_EDITOR|GIT_SEQUENCE_EDITOR|GIT_PROXY_COMMAND)=")
+
+
+def require_plain_git_options(global_args: List[str]) -> None:
+    """Unattended: only `-C dir`, `-c user.name|user.email=...` and a few harmless flags precede the subcommand.
+
+    The profile's rules end in `*`, so an option in front of the subcommand would be approved with them."""
+    i = 0
+    while i < len(global_args):
+        a = global_args[i]
+        if a == "-C" and i + 1 < len(global_args):
+            i += 2
+        elif a == "-c" and i + 1 < len(global_args) \
+                and global_args[i + 1].split("=", 1)[0].lower() in UNATTENDED_GIT_CONFIG_KEYS:
+            i += 2
+        elif a in UNATTENDED_GIT_FLAGS:
+            i += 1
+        else:
+            raise Deny("unattended runs may not pass `git %s` before the subcommand: it can make git run "
+                       "a program (only -C, -c user.name/user.email and --no-pager are allowed)" % a)
+
+
 def git_rule(args: List[str], ctx: Ctx) -> None:
     cwd = ctx.cwd
     i = 0
@@ -471,6 +499,8 @@ def git_rule(args: List[str], ctx: Ctx) -> None:
         return
     sub, rest = args[i], args[i + 1:]
     global_args = args[:i]
+    if ctx.unattended:
+        require_plain_git_options(global_args)
     flags = flags_of(rest)
     pos = [a for a in rest if not a.startswith("-")]
 
@@ -759,6 +789,10 @@ def analyze(words: List[str], cmd: Cmd, ctx: Ctx, depth: int = 0) -> None:
         return
     exe, args = os.path.basename(w[0]), w[1:]
 
+    if ctx.unattended:
+        for word in words[:len(words) - len(w)]:  # assignments and `env` options in front of the command
+            if RISKY_GIT_ENV.match(word):
+                raise Deny("unattended runs may not set %s: it changes what git runs" % word.split("=")[0])
     if "$" in exe:
         raise Deny("command name comes from a variable or substitution; cannot inspect it")
     if exe in ("cd", "pushd") and args and not args[0].startswith("-"):

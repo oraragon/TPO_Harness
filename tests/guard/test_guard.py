@@ -257,6 +257,27 @@ class TestUnattendedPush(unittest.TestCase):
                 self.assertEqual(self.run_push(cmd, mode="default"), (None, None))
         self.assertEqual(self.run_push("git diff --stat origin/main...HEAD"), (None, None))
 
+    def test_git_cannot_run_a_program_unattended(self):
+        # the profile allows `git commit -m *`; an option before `commit` must not ride along
+        for cmd in ("git -c user.name=x -c core.fsmonitor='touch /tmp/x' commit -m m",
+                    "git -c user.name=x -c core.hooksPath=/tmp/h commit -m m",
+                    "git -c user.name=x --exec-path=/tmp/bin commit -m m",
+                    "git --config-env=core.pager=X commit -m m", "git --git-dir=/tmp/g commit -m m",
+                    "git --work-tree=/tmp/w status", "git -c core.pager=x log",
+                    "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/tmp/h git commit -m m",
+                    "GIT_EXEC_PATH=/tmp/bin git status", "env GIT_CONFIG_GLOBAL=/tmp/c git log"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.run_push(cmd)[0], "deny")
+        for cmd in ("git -c core.fsmonitor=x commit -m m", "GIT_EXEC_PATH=/tmp/bin git status"):
+            self.assertEqual(self.run_push(cmd, mode="default"), (None, None), cmd)
+
+    def test_plain_git_still_passes_unattended(self):
+        for cmd in ("git commit -m 'feat: x' -m 'Refs #1'", "git -C .claude/worktrees/x status --short",
+                    "git -c user.name=A -c user.email=a@b commit -m m", "git --no-pager diff --stat",
+                    "GIT_AUTHOR_NAME=A git commit -m m"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.run_push(cmd), (None, None))
+
     def test_no_branch_prefix_means_no_push(self):
         for prefix in ("", None):
             with self.subTest(prefix=prefix):

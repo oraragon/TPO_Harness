@@ -61,7 +61,7 @@ As in the skill, with these differences:
 ## Step 7: commit, push, pull request
 
 - Skip item 0: do not ask whether there is anything else.
-- Commit with the identity from the config. Give each paragraph of the message its own `-m`.
+- Commit with `git commit -m "<message>"`, with nothing before `commit`: the identity comes from the profile's `env` (`GIT_AUTHOR_*`, `GIT_COMMITTER_*`), and the guard refuses `-c` with other keys, `--exec-path`, `--git-dir`, `--work-tree` and `GIT_CONFIG_*` in an unattended run. Give each paragraph of the message its own `-m`.
 - `git push -u origin <branch>`: no prompt, and the guard still requires passing gates.
 - Write the pull request's body, as the skill describes it, to `pr-body.draft.md` in the worktree root. Say in it that the plan was not approved by a person. Never stage this file.
 - `gh pr create --base <git.base_branch> --title "<title>" --body-file pr-body.draft.md`

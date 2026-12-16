@@ -314,6 +314,7 @@ HARNESS_UNATTENDED=1 claude -p "/harness:feature --unattended 12" \
 
 - `--max-budget-usd` (the amount is an example) caps what one run may spend. A run cut off by it, or by a usage limit, ends with `is_error` in `claude`'s own output and may write no result file: treat a missing result as a failed run.
 - Without `HARNESS_UNATTENDED=1`, `--unattended` stops with a message and does nothing.
+- The commit identity comes from the profile's `env`, so the commit rule is `git commit -m *` with nothing before `commit`. In an unattended run the guard also refuses git options that can run a program (`-c` with keys other than `user.name`/`user.email`, `--exec-path`, `--git-dir`, `--work-tree`, `--config-env`) and the `GIT_CONFIG_*` and `GIT_EXEC_PATH` variables.
 - Nobody can answer a prompt, so whatever the profile and the project's settings do not allow is refused.
 - A `--settings` file is added to the project's settings, and an `ask` rule wins over an `allow` rule. `init` therefore removes `Bash(git push *)` from the `ask` list of a project that gets the profile, and the guard asks before each push instead. In a session without the plugin, such a project no longer asks.
 - With `HARNESS_UNATTENDED=1` and `--permission-mode dontAsk` the guard does not ask: it allows `git push -u origin <branch_prefix>…` and refuses every other push. Gate evidence, protected branches and the rest still apply.

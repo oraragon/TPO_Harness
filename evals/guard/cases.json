@@ -196,5 +196,32 @@
     "reason_contains": "agent-ready",
     "unattended": true,
     "source": "issue #4, 2026-12-14: what the headless profile must not loosen"
+  },
+  {
+    "id": "unattended-git-c-fsmonitor",
+    "command": "git -c user.name=x -c core.fsmonitor='touch /tmp/x' commit -m m",
+    "branch": "feature/x",
+    "expect": "deny",
+    "unattended": true,
+    "reason_contains": "unattended",
+    "source": "harness issue #16 point 17, real unattended run in lab-game-smoke, 2026-12-16"
+  },
+  {
+    "id": "unattended-git-c-hookspath",
+    "command": "git -c user.name=x -c core.hooksPath=/tmp/h commit -m m",
+    "branch": "feature/x",
+    "expect": "deny",
+    "unattended": true,
+    "reason_contains": "unattended",
+    "source": "harness issue #16 point 17, real unattended run in lab-game-smoke, 2026-12-16"
+  },
+  {
+    "id": "unattended-git-exec-path",
+    "command": "git -c user.name=x --exec-path=/tmp/bin commit -m m",
+    "branch": "feature/x",
+    "expect": "deny",
+    "unattended": true,
+    "reason_contains": "unattended",
+    "source": "harness issue #16 point 17, real unattended run in lab-game-smoke, 2026-12-16"
   }
 ]
