@@ -321,6 +321,26 @@ def unattended_switch_needs_the_flag_and_the_variable(p):
 
 
 @scenario
+@with_project
+def a_run_in_the_wrong_permission_mode_is_refused_before_any_worktree(p):
+    """Variable set but mode `default` (the 2026-12-16 real run): the probe is not refused by the guard, so the
+    run stops in step 0. In `dontAsk` the guard refuses it, which is the success the skill waits for."""
+    probe = "git -c harness.probe=1 status"
+    with open(os.path.join(ROOT, "references", "unattended-feature.md"), encoding="utf-8") as fh:
+        text = fh.read()
+    check("`%s`" % probe in text, "references/unattended-feature.md must run the probe %r" % probe)
+    step0, step1 = text.index("## Step 0"), text.index("## Step 1")
+    check(step0 < text.index(probe) < step1, "the probe must come in step 0, before the worktree")
+    check("not-ready" in text[text.index(probe):step1], "a failed probe must stop with refused / not-ready")
+    kind, reason = p.guard(probe, unattended=True)
+    check(kind == "deny" and reason.startswith("Harness guard: unattended runs may not pass"),
+          "dontAsk mode must refuse the probe: %r" % ((kind, reason),))
+    check(p.guard(probe, unattended=True, mode="default") == ("", ""),
+          "with the variable and mode default the guard must not refuse the probe")
+    check(p.guard(probe) == ("", ""), "interactive use must not be affected")
+
+
+@scenario
 def skills_that_decide_what_to_build_refuse_unattended():
     """prd, plan, init and review stop on --unattended before their first step; no other skill has that rule."""
     for name, text in skill_texts():

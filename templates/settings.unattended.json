@@ -6,6 +6,7 @@
     "GIT_COMMITTER_EMAIL": "<git.author_email>"
   },
   "permissions": {
+    "defaultMode": "dontAsk",
     "deny": [
       "Read(.env)",
       "Read(.env.*)",

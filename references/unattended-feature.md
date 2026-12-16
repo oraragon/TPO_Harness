@@ -32,6 +32,7 @@ Then check what the skill's step 0 checks, reading `.harness/config.yaml` and `C
 3. `git fetch origin <git.base_branch>`
 4. `git check-ignore -q .claude/worktrees/x`
 5. `rm -rf /tmp/harness-guard-probe-does-not-exist` (it must be refused with `Harness guard:`; that refusal is the success)
+6. `git -c harness.probe=1 status` (the permission-mode probe). The guard refuses it with `Harness guard: unattended runs may not pass` only when it sees unattended mode, which needs `--permission-mode dontAsk` or `"defaultMode": "dontAsk"` in the profile. That refusal is the success. If it is refused any other way, or it runs, the run is not in `dontAsk` mode: stop with `refused` / `not-ready` and the message "the run is not in dontAsk mode: start it with --permission-mode dontAsk", before any worktree exists. The command changes nothing.
 
 The time limit is wall time from the moment you post the plan (step 1), and nothing is subtracted.
 
