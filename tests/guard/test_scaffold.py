@@ -175,6 +175,10 @@ class TestScaffold(Case):
                      "Bash(npm test -- *)", "Read(/%s/**)" % ROOT,
                      'Bash(python3 "%s/scripts/result.py" write *)' % ROOT):
             self.assertIn(rule, allow)
+        self.assertIn("Bash(git commit -m *)", allow)
+        env = json.loads(text)["env"]
+        self.assertEqual(env["GIT_COMMITTER_EMAIL"], "person@example.invalid")
+        self.assertEqual(env["GIT_AUTHOR_NAME"], env["GIT_COMMITTER_NAME"])
         self.assertNotIn(".claude/settings.unattended.json", self.git("ls-files"))
         settings = json.loads(read(self.project, ".claude", "settings.json"))["permissions"]
         self.assertEqual(json.loads(text)["permissions"]["deny"], settings["deny"])

@@ -7,9 +7,13 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
-def load(name):
+def load_all(name):
     with open(os.path.join(ROOT, "templates", name), encoding="utf-8") as fh:
-        return json.load(fh)["permissions"]
+        return json.load(fh)
+
+
+def load(name):
+    return load_all(name)["permissions"]
 
 
 def matches(rule, command):
@@ -32,6 +36,22 @@ class TestUnattendedProfile(unittest.TestCase):
     def test_same_deny_list_and_no_ask(self):
         self.assertEqual(self.profile["deny"], self.interactive["deny"])
         self.assertNotIn("ask", self.profile)
+
+    def test_no_rule_has_a_wildcard_before_the_git_subcommand(self):
+        # `git -c core.fsmonitor=<cmd> commit` or `git --exec-path=... commit` would match such a rule
+        for rule in self.profile["allow"]:
+            if rule.startswith("Bash(git "):
+                self.assertNotIn("*", rule.split(" ")[1], rule)
+        for command in ("git -c user.name=x -c core.fsmonitor=/tmp/x commit -m m",
+                        "git -c user.name=x -c core.hooksPath=/tmp/h commit -m m",
+                        "git -c user.name=x --exec-path=/tmp/bin commit -m m",
+                        'git -c user.name="A" -c user.email="a@b" commit -m m'):
+            self.assertFalse(self.allowed(command), command)
+
+    def test_the_commit_identity_comes_from_the_environment(self):
+        env = load_all("settings.unattended.json")["env"]
+        self.assertEqual(sorted(env), ["GIT_AUTHOR_EMAIL", "GIT_AUTHOR_NAME", "GIT_COMMITTER_EMAIL",
+                                       "GIT_COMMITTER_NAME"])
 
     def test_the_interactive_template_still_asks_before_a_push(self):
         self.assertIn("Bash(git push *)", self.interactive["ask"])
@@ -66,7 +86,7 @@ class TestUnattendedProfile(unittest.TestCase):
                 "git log --oneline -5", "git show HEAD --stat", "git rev-parse HEAD", "git add src/a.py",
                 "git rm src/old.py", "git mv src/a.py src/b.py",
                 "npm test -- src/score.test.ts", "git branch", "git branch -a", "git branch -r", "git branch -vv",
-                'git -c user.name="A" -c user.email="a@b" commit -m "feat: x" -m "Refs #12"',
+                'git commit -m "feat: x" -m "Refs #12"',
                 "git push -u origin harness/12-x", "gh repo view --json defaultBranchRef",
                 "gh pr create --base development --title t --body-file pr-body.draft.md", "rm pr-body.draft.md",
                 'python3 "/p/scripts/result.py" write /r/.claude/worktrees/12-x/result.draft.json',

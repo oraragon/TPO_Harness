@@ -32,6 +32,7 @@ Then check what the skill's step 0 checks, reading `.harness/config.yaml` and `C
 3. `git fetch origin <git.base_branch>`
 4. `git check-ignore -q .claude/worktrees/x`
 5. `rm -rf /tmp/harness-guard-probe-does-not-exist` (it must be refused with `Harness guard:`; that refusal is the success)
+6. `git -c harness.probe=1 status` (the permission-mode probe). The guard refuses it with `Harness guard: unattended runs may not pass` only when it sees unattended mode, which needs `--permission-mode dontAsk` or `"defaultMode": "dontAsk"` in the profile. That refusal is the success. If it is refused any other way, or it runs, the run is not in `dontAsk` mode: stop with `refused` / `not-ready` and the message "the run is not in dontAsk mode: start it with --permission-mode dontAsk", before any worktree exists. The command changes nothing.
 
 The time limit is wall time from the moment you post the plan (step 1), and nothing is subtracted.
 
@@ -61,7 +62,7 @@ As in the skill, with these differences:
 ## Step 7: commit, push, pull request
 
 - Skip item 0: do not ask whether there is anything else.
-- Commit with the identity from the config. Give each paragraph of the message its own `-m`.
+- Commit with `git commit -m "<message>"`, with nothing before `commit`: the identity comes from the profile's `env` (`GIT_AUTHOR_*`, `GIT_COMMITTER_*`), and the guard refuses `-c` with other keys, `--exec-path`, `--git-dir`, `--work-tree` and `GIT_CONFIG_*` in an unattended run. Give each paragraph of the message its own `-m`.
 - `git push -u origin <branch>`: no prompt, and the guard still requires passing gates.
 - Write the pull request's body, as the skill describes it, to `pr-body.draft.md` in the worktree root. Say in it that the plan was not approved by a person. Never stage this file.
 - `gh pr create --base <git.base_branch> --title "<title>" --body-file pr-body.draft.md`
