@@ -90,6 +90,7 @@ class TestUnattendedProfile(unittest.TestCase):
                 "git push -u origin harness/12-x", "gh repo view --json defaultBranchRef",
                 "gh pr create --base development --title t --body-file pr-body.draft.md", "rm pr-body.draft.md",
                 'python3 "/p/scripts/result.py" write /r/.claude/worktrees/12-x/result.draft.json',
+                'python3 "/p/scripts/issues.py" stop 12-x', "python3 /p/scripts/issues.py stop 12-x",
                 # a small model drops the quotes
                 "python3 /p/scripts/issues.py read 12 --skill feature --require-ready",
                 "python3 /p/scripts/result.py write /r/.claude/worktrees/12-x/result.draft.json"):

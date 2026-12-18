@@ -292,6 +292,7 @@ A label says what each issue is, and each skill reads only its own. A script (`s
 | `harness:feature` | `/harness:prd` after your approval, or you | `/harness:plan`, `/harness:feature` |
 | `harness:bug` | you | `/harness:fix` |
 | `agent-ready` | **only you** | Nothing yet; reserved for unattended runs |
+| `needs-human` | an unattended run that stopped | You: the run's comment says why and what to do. The run never removes `agent-ready` |
 
 - An issue needs exactly one of the three `harness:` labels.
 - The guard refuses to let an agent add `agent-ready`. The label stops counting if the issue's title or text changes after you add it.
@@ -302,7 +303,7 @@ A label says what each issue is, and each skill reads only its own. A script (`s
 
 **Early:** only `/harness:feature` runs unattended, and it has been tried only on a throwaway project with a stand-in for GitHub.
 
-From a feature issue that is labelled `agent-ready` and has numbered acceptance criteria (`AC1`, …) it posts its plan on the issue, builds, reviews, runs the gates and opens a pull request, without asking anything. It stops, publishes nothing and says why when the issue is not ready or not clear, when the work does not fit the limits, or when gates or reviewers still object. It creates no issues and never merges.
+From a feature issue that is labelled `agent-ready` and has numbered acceptance criteria (`AC1`, …) it posts its plan on the issue, builds, reviews, runs the gates and opens a pull request, without asking anything. It stops, publishes nothing and says why when the issue is not ready or not clear, when the work does not fit the limits, or when gates or reviewers still object. It creates no issues and never merges. When it stops on an issue it leaves one comment there (status, reason, what to do) and the `needs-human` label.
 
 The permissions for it: `/harness:init --headless-profile` writes `.claude/settings.unattended.json` ([template](templates/settings.unattended.json)), and a run is started like this:
 
