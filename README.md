@@ -275,6 +275,7 @@ python3 <harness>/scripts/scaffold.py --stack vite-ts-game --name lab-game-x [--
 
 - **What you get:** a private GitHub repository with the harness labels, `main` and `development`, and a local checkout on `development` with the config, the permissions and passing gates. Pull requests target `development`, which like `main` takes no direct commit or push from an agent; `main` stays the default branch.
 - **Stack:** `vite-ts-game` (Vite, TypeScript and Vitest, a 390x844 portrait screen). It is the only one, and needs Node 20.19 or 22.12 or later.
+- **Choosing a stack:** `scaffold.py --list` prints every stack as JSON (name, `description` from its `stack.json`, gates) and changes nothing. A new stack is a folder in `templates/stacks/` with a `stack.json` that has a `description`.
 - **Options:** `--dir` (where to create it), `--author-name` and `--author-email` (default: your git identity), and `--headless-profile`, which also writes the [unattended](#unattended-runs) profile and leaves out the `ask` rule for `git push`.
 - **Output:** one JSON summary. It exits 1 on any failure and says whether a repository was left behind (`repo_created`). Nothing is created on GitHub until the gates pass, and it never touches a repository or folder that exists.
 - That protection is the guard's and the permission rules': GitHub does not enforce it, and it has been tried with the real `npm` and a stand-in for GitHub.

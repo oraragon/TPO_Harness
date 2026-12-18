@@ -258,5 +258,24 @@ class TestFailures(Case):
         self.assertEqual(self.calls(), [])
 
 
+class TestList(Case):
+    def test_list_names_every_stack_and_changes_nothing(self):
+        done = subprocess.run([sys.executable, SCRIPT, "--list"], cwd=self.work, env=self.env,
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        stacks = json.loads(done.stdout)
+        self.assertEqual([s["stack"] for s in stacks], sorted(os.listdir(os.path.join(ROOT, "templates", "stacks"))))
+        for stack in stacks:
+            self.assertTrue(stack["description"], stack["stack"])
+            self.assertIn("test", stack["gates"])
+        self.assertEqual(os.listdir(self.work), [])
+        self.assertEqual(self.calls(), [])
+
+    def test_without_list_stack_and_name_are_required(self):
+        done = subprocess.run([sys.executable, SCRIPT, "--name", "x"], cwd=self.work, env=self.env,
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

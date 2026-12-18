@@ -2,6 +2,10 @@
 """Create a new project that is ready for the harness: the same result every time, with no model.
 
     scaffold.py --stack vite-ts-game --name lab-game-x [--owner ACCOUNT] [--dir PARENT]
+    scaffold.py --list
+
+--list prints the stacks as JSON (name, description, gates) and changes nothing,
+so whoever picks a stack reads the choices from here, not from memory.
 
 Writes the project in PARENT/NAME (default: here), installs its locked
 dependencies and runs its gates. Only then does it create the private GitHub
@@ -207,10 +211,20 @@ def matching(pattern):
     return check
 
 
+def stacks():
+    """Every stack: its name, what it is for and its gates."""
+    found = []
+    for name in sorted(os.listdir(STACKS)):
+        stack = json.loads(read(STACKS, name, "stack.json"))
+        found.append({"stack": name, "description": stack.get("description", ""), "gates": stack["gates"]})
+    return found
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="scaffold.py", description="Create a project ready for the harness.")
-    parser.add_argument("--stack", required=True, choices=sorted(os.listdir(STACKS)))
-    parser.add_argument("--name", required=True, type=matching(NAME), help="lower case letters, digits and -")
+    parser.add_argument("--list", action="store_true", help="print the stacks as JSON and stop")
+    parser.add_argument("--stack", choices=sorted(os.listdir(STACKS)))
+    parser.add_argument("--name", type=matching(NAME), help="lower case letters, digits and -")
     parser.add_argument("--owner", type=matching(OWNER), help="default: the account gh is logged in as")
     parser.add_argument("--dir", default=".", help="the folder to create the project in (default: here)")
     parser.add_argument("--author-name", help="default: git config user.name")
@@ -218,6 +232,11 @@ def main(argv=None):
     parser.add_argument("--headless-profile", action="store_true",
                         help="also set the project up for unattended runs on this machine")
     args = parser.parse_args(argv)
+    if args.list:
+        print(json.dumps(stacks(), indent=2))
+        return 0
+    if not args.stack or not args.name:
+        parser.error("--stack and --name are required (or --list)")
     stack = json.loads(read(STACKS, args.stack, "stack.json"))
     result = {"ok": False, "stack": args.stack, "repo": None, "repo_url": None, "repo_created": False,
               "path": None, "branches": {"default": "main", "base": "development"}, "gates": {},
