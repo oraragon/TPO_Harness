@@ -12,21 +12,6 @@ body {
   width: 390px;
   height: 844px;
   padding: 24px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  overflow: auto;
+  overflow: hidden;
   background: #1d1d24;
-}
-
-button {
-  padding: 16px;
-  font: inherit;
-  border: 0;
-  border-radius: 8px;
-  cursor: pointer;
-}
-
-.debug {
-  margin-top: auto;
 }
