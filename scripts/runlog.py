@@ -18,6 +18,8 @@ This is a guardrail against forgetting, not a security boundary: a command writt
 look like a passing gate would be recorded as one. It records no command output.
 
 CLI: `python3 runlog.py summary <log file>` prints a readable table.
+     `python3 runlog.py verify <slug>` checks `<slug>.result.json` against the run log (exit 0
+     the claims match, 1 a gate claimed as passed is not shown passing, 2 a file is missing).
 """
 from __future__ import annotations
 
@@ -371,6 +373,60 @@ def gates_status(cwd: str, cfg: Optional[str], unattended: bool = False) -> Tupl
 
 
 # --------------------------------------------------------------------------
+# Verify a result against the log
+# --------------------------------------------------------------------------
+def verify(root: str, slug: str) -> Tuple[int, List[str]]:
+    """Check `<slug>.result.json` against the run log: (exit code, lines to print).
+
+    Only a gate claimed as `passed` is checked. It must be a configured gate whose last logged
+    run exited 0, after the newest change to the branch's files. 0 the claims match, 1 one does
+    not (the lines name the gate), 2 a file that the check needs is missing or unreadable.
+    """
+    folder = os.path.join(root, ".claude", "worktrees")
+    result_path = os.path.join(folder, slug + ".result.json")
+    try:
+        with open(result_path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        claimed = data["gates"]
+        claims = sorted(n for n, v in claimed.items() if v == "passed")
+        not_configured = sorted(n for n, v in claimed.items() if v == "not configured")
+    except (OSError, ValueError, KeyError, AttributeError, TypeError) as exc:
+        return 2, ["cannot read the result %s: %s" % (result_path, exc)]
+    cfg = os.path.join(root, ".harness", "config.yaml")
+    gates = config_gates(cfg)
+    problems = ["gate %s: the result says it is not configured, but the config has it" % n
+                for n in not_configured if n in gates]
+    if not claims:
+        return (1, problems) if problems else (0, ["no gate is claimed as passed; nothing to check"])
+    if not os.path.isfile(log_file(root, slug)):
+        return 2, ["no run log for %s: %s is missing" % (slug, log_file(root, slug))]
+    worktree = os.path.join(folder, slug)
+    if not os.path.isdir(worktree):
+        return 2, ["the worktree %s is missing, so the files' change times cannot be checked" % worktree]
+    base = config_value(cfg, "base_branch")
+    files = _changed_files(worktree, base) if base else None
+    if files is None:
+        return 2, ["cannot compare the branch with origin/%s (git.base_branch, `git fetch` it) to check the gates are current" % base]
+    newest, which = _newest_mtime(files)
+    latest: Dict[str, dict] = {}
+    for rec in read_log(root, slug):
+        if rec.get("kind") == "gate":
+            latest[rec.get("gate")] = rec
+    for name in claims:
+        rec = latest.get(name)
+        if name not in gates:
+            problems.append("gate %s: the result says it passed, but the config has no such gate" % name)
+        elif rec is None:
+            problems.append("gate %s: the result says it passed, but the run log has no run of it" % name)
+        elif rec.get("exit") != 0:
+            problems.append("gate %s: the result says it passed, but its last run exited %s" % (name, rec.get("exit")))
+        elif float(rec.get("epoch") or 0) + SLACK_SECONDS < newest:
+            problems.append("gate %s: the result says it passed, but %s changed after its last run" % (
+                name, os.path.relpath(which, worktree)))
+    return (1, problems) if problems else (0, ["every gate claimed as passed is shown passing: %s" % ", ".join(claims)])
+
+
+# --------------------------------------------------------------------------
 # Output
 # --------------------------------------------------------------------------
 def summary(path: str) -> str:
@@ -394,6 +450,18 @@ def summary(path: str) -> str:
 
 
 def main(argv: List[str]) -> int:
+    if len(argv) >= 2 and argv[1] == "verify":
+        if len(argv) != 3 or not re.match(r"^[A-Za-z0-9_][A-Za-z0-9._-]*$", argv[2]):
+            print("usage: runlog.py verify <slug>", file=sys.stderr)
+            return 2
+        cwd = os.getcwd()
+        root, _, _ = locate(cwd, guard.find_config({"cwd": cwd}))
+        if not root:
+            print("no harness project here (.harness/config.yaml not found)", file=sys.stderr)
+            return 2
+        code, lines = verify(root, argv[2])
+        print("\n".join(lines), file=sys.stderr if code else sys.stdout)
+        return code
     if len(argv) >= 3 and argv[1] == "summary":
         print(summary(argv[2]))
         return 0

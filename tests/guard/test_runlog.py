@@ -280,6 +280,92 @@ class TestEvidence(unittest.TestCase):
         self.assertEqual(runlog.gates_status(p.wt, p.cfg), (True, ""))
 
 
+class TestVerify(unittest.TestCase):
+    """`verify` trusts the run log, not the result."""
+
+    def setUp(self):
+        self.p = Project()
+        self.addCleanup(self.p.close)
+        self.gates = {"test": "passed", "lint": "passed", "build": "passed", "typecheck": "not configured"}
+
+    def result(self, gates=None):
+        folder = os.path.join(self.p.root, ".claude", "worktrees")
+        with open(os.path.join(folder, "foo.result.json"), "w") as fh:
+            json.dump({"gates": self.gates if gates is None else gates}, fh)
+
+    def test_matching_claims_pass(self):
+        self.p.pass_all()
+        self.result()
+        code, lines = runlog.verify(self.p.root, "foo")
+        self.assertEqual(code, 0, lines)
+
+    def test_a_gate_never_run_is_named(self):
+        self.p.gate(GATE_CALL % "make test", "ok\nexit 0\n")
+        self.result()
+        code, lines = runlog.verify(self.p.root, "foo")
+        self.assertEqual(code, 1)
+        self.assertEqual([l.split(":")[0] for l in lines], ["gate build", "gate lint"])
+
+    def test_a_failed_last_run_is_named(self):
+        self.p.pass_all()
+        self.p.gate(GATE_CALL % "make lint", "bad\nexit 3\n")
+        self.result()
+        code, lines = runlog.verify(self.p.root, "foo")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(lines), 1)
+        self.assertIn("gate lint", lines[0])
+        self.assertIn("exited 3", lines[0])
+
+    def test_an_edit_after_the_run_is_named(self):
+        self.p.pass_all()
+        later = time.time() + 30
+        os.utime(os.path.join(self.p.wt, "b.txt"), (later, later))
+        self.result()
+        code, lines = runlog.verify(self.p.root, "foo")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(lines), 3)
+        self.assertIn("b.txt changed after", lines[0])
+
+    def test_a_gate_the_config_lacks_cannot_have_passed(self):
+        self.p.pass_all()
+        self.result(dict(self.gates, typecheck="passed"))
+        code, lines = runlog.verify(self.p.root, "foo")
+        self.assertEqual((code, len(lines)), (1, 1))
+        self.assertIn("gate typecheck", lines[0])
+
+    def test_not_configured_is_wrong_when_the_config_has_the_gate(self):
+        self.p.pass_all()
+        self.result(dict(self.gates, build="not configured"))
+        code, lines = runlog.verify(self.p.root, "foo")
+        self.assertEqual((code, len(lines)), (1, 1))
+        self.assertIn("gate build", lines[0])
+
+    def test_missing_files_exit_2(self):
+        self.assertEqual(runlog.verify(self.p.root, "foo")[0], 2)  # no result
+        self.result()
+        self.assertEqual(runlog.verify(self.p.root, "foo")[0], 2)  # no run log
+        self.p.pass_all()
+        run(self.p.root, "worktree", "remove", "--force", self.p.wt)
+        self.assertEqual(runlog.verify(self.p.root, "foo")[0], 2)  # no worktree
+
+    def test_a_result_that_claims_no_pass_needs_no_log(self):
+        self.result({})
+        self.assertEqual(runlog.verify(self.p.root, "foo")[0], 0)
+
+    def test_command_line_exit_codes(self):
+        self.p.pass_all()
+        self.result()
+        cmd = [sys.executable, os.path.join(ROOT, "scripts", "runlog.py"), "verify", "foo"]
+        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
+        self.assertEqual(subprocess.run(cmd, cwd=self.p.root, env=env, capture_output=True).returncode, 0)
+        self.p.gate(GATE_CALL % "make build", "x\nexit 1\n")
+        done = subprocess.run(cmd, cwd=self.p.wt, env=env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("gate build", done.stderr)
+        bad = subprocess.run(cmd[:-1] + ["../x"], cwd=self.p.root, env=env, capture_output=True)
+        self.assertEqual(bad.returncode, 2)
+
+
 class TestOptionalGates(unittest.TestCase):
     """Only the gates listed in the config are required; the rest are not configured."""
 
