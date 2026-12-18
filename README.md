@@ -321,7 +321,7 @@ HARNESS_UNATTENDED=1 claude -p "/harness:feature --unattended 12" \
 - A `--settings` file is added to the project's settings, and an `ask` rule wins over an `allow` rule. `init` therefore removes `Bash(git push *)` from the `ask` list of a project that gets the profile, and the guard asks before each push instead. In a session without the plugin, such a project no longer asks.
 - With `HARNESS_UNATTENDED=1` and `--permission-mode dontAsk` the guard does not ask: it allows `git push -u origin <branch_prefix>…` and refuses every other push. Gate evidence, protected branches and the rest still apply.
 - Every run will end with a result a program can read: `.claude/worktrees/<slug>.result.json`, also printed between `<!-- harness-result -->` markers ([schema](references/result.schema.json)). Interactive runs write none.
-- A caller does not have to trust the result's `gates`: `python3 scripts/runlog.py verify <slug>`, run from the project, checks every gate claimed as `passed` against the run log (exit 0 the claims match, 1 one does not and is named, 2 a file is missing).
+- A caller does not have to trust the result's `gates`: `python3 scripts/runlog.py verify <slug>`, run from the project, checks every gate claimed as `passed` against the run log, and that a successful result names every configured gate (exit 0 the claims match, 1 one does not and is named, 2 a file is missing).
 - The profile is per machine (it holds the plugin's path) and is not committed. It has been tried on a throwaway project, not on a real one.
 
 ## Project configuration

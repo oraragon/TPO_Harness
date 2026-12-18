@@ -375,11 +375,15 @@ def gates_status(cwd: str, cfg: Optional[str], unattended: bool = False) -> Tupl
 # --------------------------------------------------------------------------
 # Verify a result against the log
 # --------------------------------------------------------------------------
+SUCCESS = ("pr_opened", "auto_merge_queued")
+
+
 def verify(root: str, slug: str) -> Tuple[int, List[str]]:
     """Check `<slug>.result.json` against the run log: (exit code, lines to print).
 
     Only a gate claimed as `passed` is checked. It must be a configured gate whose last logged
-    run exited 0, after the newest change to the branch's files. 0 the claims match, 1 one does
+    run exited 0, after the newest change to the branch's files. A result that reports success
+    must also name every configured gate (result.py enforces it, a hand-written file may not). 0 the claims match, 1 one does
     not (the lines name the gate), 2 a file that the check needs is missing or unreadable.
     """
     folder = os.path.join(root, ".claude", "worktrees")
@@ -396,6 +400,9 @@ def verify(root: str, slug: str) -> Tuple[int, List[str]]:
     gates = config_gates(cfg)
     problems = ["gate %s: the result says it is not configured, but the config has it" % n
                 for n in not_configured if n in gates]
+    if data.get("status") in SUCCESS:
+        problems += ["gate %s: the run reports success, but the result leaves out this configured gate" % n
+                     for n in sorted(gates) if n not in claimed]
     if not claims:
         return (1, problems) if problems else (0, ["no gate is claimed as passed; nothing to check"])
     if not os.path.isfile(log_file(root, slug)):

@@ -288,10 +288,13 @@ class TestVerify(unittest.TestCase):
         self.addCleanup(self.p.close)
         self.gates = {"test": "passed", "lint": "passed", "build": "passed", "typecheck": "not configured"}
 
-    def result(self, gates=None):
+    def result(self, gates=None, status=None):
         folder = os.path.join(self.p.root, ".claude", "worktrees")
+        data = {"gates": self.gates if gates is None else gates}
+        if status:
+            data["status"] = status
         with open(os.path.join(folder, "foo.result.json"), "w") as fh:
-            json.dump({"gates": self.gates if gates is None else gates}, fh)
+            json.dump(data, fh)
 
     def test_matching_claims_pass(self):
         self.p.pass_all()
@@ -339,6 +342,22 @@ class TestVerify(unittest.TestCase):
         code, lines = runlog.verify(self.p.root, "foo")
         self.assertEqual((code, len(lines)), (1, 1))
         self.assertIn("gate build", lines[0])
+
+    def test_a_success_that_leaves_out_a_configured_gate_is_named(self):
+        self.p.pass_all()
+        gates = {k: v for k, v in self.gates.items() if k != "lint"}
+        self.result(gates, status="pr_opened")
+        code, lines = runlog.verify(self.p.root, "foo")
+        self.assertEqual((code, len(lines)), (1, 1))
+        self.assertIn("gate lint", lines[0])
+        self.result({}, status="pr_opened")
+        code, lines = runlog.verify(self.p.root, "foo")
+        self.assertEqual((code, len(lines)), (1, 3))
+
+    def test_a_stopped_run_may_leave_out_a_gate_it_did_not_run(self):
+        self.p.pass_all()
+        self.result({"test": "passed"}, status="needs-human")
+        self.assertEqual(runlog.verify(self.p.root, "foo")[0], 0)
 
     def test_missing_files_exit_2(self):
         self.assertEqual(runlog.verify(self.p.root, "foo")[0], 2)  # no result
