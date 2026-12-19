@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to the harness plugin. The version is the one in `.claude-plugin/plugin.json`; each released version has a git tag `vX.Y.Z`.
+All notable changes to the harness plugin. The version is the one in `.claude-plugin/plugin.json`; each released version has a git tag with that number and no prefix (`0.3.1`), as the tags on GitHub already are.
 
 ## Unreleased
 
@@ -10,6 +10,7 @@ All notable changes to the harness plugin. The version is the one in `.claude-pl
 - Security (#29, audit H-03, H-04, H-05, H-07, H-10, H-23, H-24, H-25, H-28): batch of guard bypasses closed: git aliases and unknown git commands, `gh api` write forms and `graphql`, `gh label` and `gh alias`, `.env` globs, `--approve=` and grouped flags, `php -r`, dangerous `git -c` keys and `GIT_CONFIG_*` in interactive mode, `deny_paths` in inline code, credentials outside the repo and secret-looking variables, `git reset --hard` (asks), `symbolic-ref` and `rm -r ~/*`. `gh api graphql` is now refused even for queries.
 - Unattended robustness (#30, audit H-06, H-08, H-12, H-13, H-15): the gate check follows the git checkout, so `cd ../.. && git push` and `git -C ../.. push` from a worktree need evidence, other repositories are refused and an unattended `git -C` stays in its worktree; block-style lists work for `protected_branches`, `deny_paths` and `protected_paths`, and a list key in another form denies and names its line; hooks have a 30-second timeout; `issues.py` cuts text over 60,000 characters (an unattended read refuses it), treats a plan comment edited after `agent-ready` as stale and reads the whole label history; new `scripts/state.py` keeps the clock and round counter of an unattended run and `result.py` takes `minutes` and `iterations` from it.
 - Added to `scaffold.py` (#13): the check workflow `gates` on pull requests into `development`, rulesets for `main` and `development`, squash-only auto-merge with branch deletion, and `--factory-account` (write access, never a bypass actor). A private repository on GitHub's free plan cannot have rulesets: the scaffold reports it in `protection` and leaves auto-merge off.
+- Added CI for this repository (#31): the `test` check runs the unit tests, the guard cases and the workflow scenarios on Python 3.9 and 3.13 for every pull request and push to `main`. Release tags have no `v` prefix, like the existing `0.3.1`.
 - `scripts/scaffold.py --list` prints the available stacks, each with a description from its `stack.json` (#21).
 - The `vite-ts-game` stack starts empty: a title, an empty state and one test, without the demo game (#20).
 

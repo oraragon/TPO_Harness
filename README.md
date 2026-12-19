@@ -389,7 +389,9 @@ python3 evals/workflow/run.py                 # the workflow scenarios alone, as
 claude plugin validate .
 ```
 
-To release a change, raise `version` in `.claude-plugin/plugin.json`. Users who installed from GitHub do not receive new commits while the version stays the same.
+A pull request runs the first three on GitHub (the `test` check, `.github/workflows/test.yml`, on Python 3.9 and 3.13). `claude plugin validate .` is not run there: do it by hand before a release.
+
+To release a change, raise `version` in `.claude-plugin/plugin.json` and `CHANGELOG.md`, and tag the merge commit with that number and no prefix (`git tag 0.5.0`, as `0.3.1` is). Users who installed from GitHub do not receive new commits while the version stays the same.
 
 ## Roadmap
 
