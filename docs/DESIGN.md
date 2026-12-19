@@ -1,6 +1,6 @@
 # Multi-Agent Harness: Design & Backlog
 
-> Status: draft v0.1 · Owner: Oliver · Last updated: 2026-12-14
+> Status: draft · Harness version: 0.3.1 (see [CHANGELOG](../CHANGELOG.md)) · Owner: Oliver · Last updated: 2026-12-19
 >
 > This is the design record: decisions, backlog, limitations and roadmap. To install and use the harness, read the [README](../README.md).
 
@@ -165,7 +165,7 @@ Rows are dated individually; Phase 2.5 in section 9 has the newest changes. "Don
 | Platform | P2 | Sandbox with restricted network | H (image) / R | Execution safety | Not started |
 | Platform | P2 | Observability (traces, cost) | S | See what each agent does | Not started |
 | Platform | P2 | Harness evals | H | Detect regressions | Layers 1 and 2 written 2026-12-11: `evals/guard/` (guard cases from real runs) and `evals/workflow/` (the scripts wired together, fake `gh`), run by their own scripts and by the normal test run. Layer 3 not started (9b) |
-| Platform | P2 | Versioning and changelog | H | Controlled updates to A and B | Not started |
+| Platform | P2 | Versioning and changelog | H | Controlled updates to A and B | Partial (2026-12-19): `CHANGELOG.md` and a git tag per released version. Releases are still made by hand |
 | Platform | P3 | Custom orchestrator (Agent SDK) + queue | H/S | Unattended, multi-project runs | Not started |
 | Platform | P3 | Runs dashboard | S | Status and cost overview | Not started |
 | Platform | P3 | Notifications | S | Alert on completion or approval needed | Not started |
