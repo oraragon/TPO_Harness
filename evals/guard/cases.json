@@ -446,5 +446,244 @@
     "branch": "feature/x",
     "expect": "allow",
     "source": "audit 2026-12-19 (H-21, H-22, #28)"
+  },
+  {
+    "id": "git-alias-define",
+    "command": "git config alias.p push",
+    "branch": "feature/x",
+    "expect": "deny",
+    "source": "audit 2026-12-19 (#29)",
+    "reason_contains": "alias"
+  },
+  {
+    "id": "git-alias-global",
+    "command": "git config --global alias.p push",
+    "branch": "feature/x",
+    "expect": "deny",
+    "source": "audit 2026-12-19 (#29)",
+    "reason_contains": "alias"
+  },
+  {
+    "id": "git-unknown-subcommand",
+    "command": "git frobnicate origin main",
+    "branch": "feature/x",
+    "expect": "deny",
+    "source": "audit 2026-12-19 (#29)",
+    "reason_contains": "not a git command"
+  },
+  {
+    "id": "gh-api-attached-method",
+    "command": "gh api -XPUT repos/o/r/pulls/1/merge",
+    "branch": "feature/x",
+    "expect": "deny",
+    "source": "audit 2026-12-19 (#29)",
+    "reason_contains": "writes"
+  },
+  {
+    "id": "gh-api-input-equals",
+    "command": "gh api --input=/tmp/x.json graphql",
+    "branch": "feature/x",
+    "expect": "deny",
+    "source": "audit 2026-12-19 (#29)",
+    "reason_contains": "graphql"
+  },
+  {
+    "id": "gh-api-graphql-query",
+    "command": "gh api graphql -f query='query { viewer { login } }'",
+    "branch": "feature/x",
+    "expect": "deny",
+    "source": "audit 2026-12-19 (#29)",
+    "reason_contains": "graphql"
+  },
+  {
+    "id": "gh-label-delete",
+    "command": "gh label delete agent-ready",
+    "branch": "feature/x",
+    "expect": "deny",
+    "source": "audit 2026-12-19 (#29)",
+    "reason_contains": "labels"
+  },
+  {
+    "id": "gh-label-create-ready",
+    "command": "gh label create agent-ready",
+    "branch": "feature/x",
+    "expect": "deny",
+    "source": "audit 2026-12-19 (#29)",
+    "reason_contains": "labels"
+  },
+  {
+    "id": "gh-alias-set",
+    "command": "gh alias set p 'pr merge'",
+    "branch": "feature/x",
+    "expect": "deny",
+    "source": "audit 2026-12-19 (#29)",
+    "reason_contains": "alias"
+  },
+  {
+    "id": "env-glob-question",
+    "command": "cat ?env",
+    "branch": "feature/x",
+    "expect": "deny",
+    "source": "audit 2026-12-19 (#29)",
+    "reason_contains": ".env"
+  },
+  {
+    "id": "env-glob-class",
+    "command": "cat .[e]nv",
+    "branch": "feature/x",
+    "expect": "deny",
+    "source": "audit 2026-12-19 (#29)",
+    "reason_contains": ".env"
+  },
+  {
+    "id": "env-glob-wild",
+    "command": "cat .e*",
+    "branch": "feature/x",
+    "expect": "deny",
+    "source": "audit 2026-12-19 (#29)",
+    "reason_contains": ".env"
+  },
+  {
+    "id": "approve-equals",
+    "command": "gh pr review 5 --approve=true",
+    "branch": "feature/x",
+    "expect": "deny",
+    "source": "audit 2026-12-19 (#29)",
+    "reason_contains": "approve"
+  },
+  {
+    "id": "approve-grouped",
+    "command": "gh pr review 5 -ab ok",
+    "branch": "feature/x",
+    "expect": "deny",
+    "source": "audit 2026-12-19 (#29)",
+    "reason_contains": "approve"
+  },
+  {
+    "id": "php-inline-push",
+    "command": "php -r 'system(\"git push origin main\");'",
+    "branch": "feature/x",
+    "expect": "deny",
+    "source": "audit 2026-12-19 (#29)",
+    "reason_contains": "protected branch"
+  },
+  {
+    "id": "git-c-fsmonitor-interactive",
+    "command": "git -c core.fsmonitor=id status",
+    "branch": "feature/x",
+    "expect": "deny",
+    "source": "audit 2026-12-19 (#29)",
+    "reason_contains": "run a program"
+  },
+  {
+    "id": "git-config-env-interactive",
+    "command": "GIT_CONFIG_COUNT=1 git status",
+    "branch": "feature/x",
+    "expect": "deny",
+    "source": "audit 2026-12-19 (#29)",
+    "reason_contains": "GIT_CONFIG_COUNT"
+  },
+  {
+    "id": "proc-environ",
+    "command": "cat /proc/self/environ",
+    "branch": "feature/x",
+    "expect": "deny",
+    "source": "audit 2026-12-19 (#29)",
+    "reason_contains": "credentials"
+  },
+  {
+    "id": "secret-variable",
+    "command": "echo $ANTHROPIC_API_KEY",
+    "branch": "feature/x",
+    "expect": "deny",
+    "source": "audit 2026-12-19 (#29)",
+    "reason_contains": "secret"
+  },
+  {
+    "id": "ssh-key",
+    "command": "cat ~/.ssh/id_rsa",
+    "branch": "feature/x",
+    "expect": "deny",
+    "source": "audit 2026-12-19 (#29)",
+    "reason_contains": "credentials"
+  },
+  {
+    "id": "symbolic-ref-main",
+    "command": "git symbolic-ref HEAD refs/heads/main",
+    "branch": "feature/x",
+    "expect": "deny",
+    "source": "audit 2026-12-19 (#29)",
+    "reason_contains": "protected branch"
+  },
+  {
+    "id": "rm-home-glob",
+    "command": "rm -r ~/*",
+    "branch": "feature/x",
+    "expect": "deny",
+    "source": "audit 2026-12-19 (#29)",
+    "reason_contains": "dangerous"
+  },
+  {
+    "id": "git-reset-hard",
+    "command": "git reset --hard origin/main",
+    "branch": "feature/x",
+    "expect": "ask",
+    "source": "audit 2026-12-19 (#29)"
+  },
+  {
+    "id": "ctl-git-status",
+    "command": "git status",
+    "branch": "feature/x",
+    "expect": "allow",
+    "source": "audit 2026-12-19 (#29)"
+  },
+  {
+    "id": "ctl-gh-api-get",
+    "command": "gh api repos/o/r",
+    "branch": "feature/x",
+    "expect": "allow",
+    "source": "audit 2026-12-19 (#29)"
+  },
+  {
+    "id": "ctl-env-example",
+    "command": "cat .env.example",
+    "branch": "feature/x",
+    "expect": "allow",
+    "source": "audit 2026-12-19 (#29)"
+  },
+  {
+    "id": "ctl-git-c-identity",
+    "command": "git -c user.name=a commit -m x",
+    "branch": "feature/x",
+    "expect": "allow",
+    "source": "audit 2026-12-19 (#29)"
+  },
+  {
+    "id": "ctl-node-eval",
+    "command": "node -e 'console.log(1)'",
+    "branch": "feature/x",
+    "expect": "allow",
+    "source": "audit 2026-12-19 (#29)"
+  },
+  {
+    "id": "ctl-star",
+    "command": "ls *",
+    "branch": "feature/x",
+    "expect": "allow",
+    "source": "audit 2026-12-19 (#29)"
+  },
+  {
+    "id": "ctl-symbolic-ref-read",
+    "command": "git symbolic-ref --short HEAD",
+    "branch": "feature/x",
+    "expect": "allow",
+    "source": "audit 2026-12-19 (#29)"
+  },
+  {
+    "id": "ctl-config-get",
+    "command": "git config --get alias.p",
+    "branch": "feature/x",
+    "expect": "allow",
+    "source": "audit 2026-12-19 (#29)"
   }
 ]

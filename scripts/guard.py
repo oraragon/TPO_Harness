@@ -19,6 +19,7 @@ import fnmatch
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from typing import Callable, List, Optional
@@ -444,8 +445,25 @@ def strip_wrappers(words: List[str]) -> List[str]:
     return w
 
 
+def _shlex_split(text: str) -> List[str]:
+    try:
+        return shlex.split(text)
+    except ValueError:
+        raise Deny("cannot read the alias definition")
+
+
 def flags_of(args: List[str]) -> List[str]:
     return [a for a in args if a.startswith("-") and a != "-"]
+
+
+def _has_flag(flags: List[str], long: Optional[str] = None, short: Optional[str] = None) -> bool:
+    """True when `flags` holds `--long`, `--long=value`, `-s` or `-s` inside a group such as `-ab`."""
+    for f in flags:
+        if long and (f == long or f.startswith(long + "=")):
+            return True
+        if short and f.startswith("-") and not f.startswith("--") and short in f[1:]:
+            return True
+    return False
 
 
 def deny_if_protected_push(spec: str, ctx: Ctx, cwd: str) -> None:
@@ -549,7 +567,58 @@ def require_plain_git_options(global_args: List[str]) -> None:
                        "a program (only -C, -c user.name/user.email and --no-pager are allowed)" % a)
 
 
-def git_rule(args: List[str], ctx: Ctx) -> None:
+# git's own commands. Anything else is an alias or an external `git-<name>` program, which the guard
+# cannot judge: an alias is looked up and judged as what it expands to, the rest is refused.
+GIT_COMMANDS = set("""add am annotate apply archive bisect blame branch bundle cat-file check-attr check-ignore
+check-ref-format checkout checkout-index cherry cherry-pick clean clone column commit commit-graph commit-tree config
+count-objects describe diff diff-files diff-index diff-tree difftool fast-export fast-import fetch filter-branch
+fmt-merge-msg for-each-ref format-patch fsck gc grep hash-object help init interpret-trailers log ls-files ls-remote
+ls-tree maintenance mailinfo mailsplit merge merge-base merge-file merge-tree mergetool mktag mktree mv name-rev notes
+pack-objects pack-refs patch-id prune pull push range-diff read-tree rebase reflog remote repack replace request-pull
+rerere reset restore rev-list rev-parse revert rm send-email shortlog show show-branch show-ref sparse-checkout stash
+status submodule switch symbolic-ref tag update-index update-ref var verify-commit verify-tag version whatchanged
+worktree write-tree lfs""".split())
+GIT_CONFIG_READ_FLAGS = ("--get", "--get-all", "--get-regexp", "--list", "-l", "--show-origin", "--show-scope",
+                         "--name-only")
+# Settings that make git run a program, change where it sends things or redefine its commands.
+DANGEROUS_GIT_CONFIG = re.compile(
+    r"^(alias\..*|core\.(fsmonitor|hookspath|sshcommand|pager|editor|askpass|gitproxy|attributesfile|"
+    r"excludesfile)|credential\..*|diff\.external|diff\..*\.(command|textconv)|merge\..*\.driver|"
+    r"filter\..*\.(clean|smudge|process)|gpg\.program|gpg\..*\.program|sequence\.editor|sendemail\..*|"
+    r"url\..*\.(insteadof|pushinsteadof)|remote\..*\.(receivepack|uploadpack|url|pushurl|proxy)|"
+    r"http\..*|protocol\..*|include\.path|includeif\..*|uploadpack\..*|receive\..*|pager\..*|"
+    r"core\.worktree|safe\..*|init\.templatedir|fetch\.fsck.*|submodule\..*\.update)$", re.I)
+
+
+def check_git_options(global_args: List[str]) -> None:
+    """Options before the subcommand that make git run a program or read other settings, in any mode.
+    (`-c user.name/user.email`, `-C`, `--no-pager` and the like stay allowed.)"""
+    i = 0
+    while i < len(global_args):
+        a = global_args[i]
+        if a in ("-c", "--config-env") and i + 1 < len(global_args):
+            key = global_args[i + 1].split("=", 1)[0]
+            if a == "--config-env" or DANGEROUS_GIT_CONFIG.match(key):
+                raise Deny("`git %s %s` can make git run a program or change what it runs; set it in the "
+                           "project's own config instead" % (a, key))
+            i += 2
+        elif a.startswith("--config-env=") or a.startswith("--exec-path") or a.startswith("--git-dir") \
+                or a.startswith("--work-tree") or a == "--super-prefix":
+            raise Deny("`git %s` can make git run a program or read other settings" % a.split("=")[0])
+        else:
+            i += 1
+
+
+def resolve_git_alias(sub: str, cwd: str) -> Optional[str]:
+    try:
+        r = subprocess.run(["git", "-C", cwd, "config", "--get", "alias." + sub],
+                           capture_output=True, text=True, timeout=3)
+    except Exception:
+        return None
+    return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
+
+
+def git_rule(args: List[str], ctx: Ctx, depth: int = 0) -> None:
     cwd = ctx.cwd
     i = 0
     while i < len(args) and args[i].startswith("-"):
@@ -571,8 +640,25 @@ def git_rule(args: List[str], ctx: Ctx) -> None:
     global_args = args[:i]
     if ctx.unattended:
         require_plain_git_options(global_args)
+    check_git_options(global_args)
+    if sub not in GIT_COMMANDS and not sub.startswith("--"):
+        # An alias runs what it expands to: judge that. `!cmd` aliases run a shell, external commands a program.
+        target = resolve_git_alias(sub, cwd) if depth < 3 else None
+        if target is None or target.startswith("!"):
+            raise Deny("`git %s` is not a git command the guard knows (an alias, a shell alias or an external "
+                       "program); run the real command" % sub)
+        git_rule(_shlex_split(target) + rest, ctx, depth + 1)
+        return
     flags = flags_of(rest)
     pos = [a for a in rest if not a.startswith("-")]
+    if sub == "config" and any(p.lower().startswith("alias.") for p in pos) \
+            and not any(f in GIT_CONFIG_READ_FLAGS for f in flags):
+        raise Deny("defining git aliases is not allowed: an alias can hide a push to a protected branch")
+    if sub == "symbolic-ref" and len(pos) >= 2 and pos[-1].split("/")[-1] in ctx.protected:
+        raise Deny("pointing a ref at a protected branch is not allowed")
+    if sub == "reset" and ("--hard" in flags or "--keep" in flags or "--merge" in flags):
+        ctx.asks.append("git reset --hard discards uncommitted work and moves the branch; confirm there is "
+                        "nothing to keep")
 
     if sub in ("diff", "log", "show") and ctx.unattended and any(f.split("=")[0] == "--output" for f in flags):
         raise Deny("git %s --output writes a file; unattended runs only read with it" % sub)
@@ -593,7 +679,7 @@ def git_rule(args: List[str], ctx: Ctx) -> None:
             require_unattended_push(global_args, rest, ctx)
         else:
             ctx.asks.append("git push publishes your commits to the remote; confirm")
-        if not any(f in ("--dry-run", "-n") for f in flags):
+        if not _has_flag(flags, "--dry-run", "n"):
             require_gate_evidence(ctx, cwd)
             require_unchanged_gates(ctx, cwd)
     elif sub in ("commit", "merge", "cherry-pick", "revert", "rebase", "am"):
@@ -601,7 +687,9 @@ def git_rule(args: List[str], ctx: Ctx) -> None:
         if cur in ctx.protected:
             raise Deny("do not %s on protected branch '%s'; use a feature branch or worktree" % (sub, cur))
     elif sub == "branch":
-        if any(f in ("-f", "--force", "-D", "-M", "--move", "-m") for f in flags) and any(p in ctx.protected for p in pos):
+        modifies = (_has_flag(flags, "--force", "f") or _has_flag(flags, "--move", "m")
+                    or _has_flag(flags, None, "D") or _has_flag(flags, None, "M"))
+        if modifies and any(p in ctx.protected for p in pos):
             raise Deny("modifying a protected branch is not allowed")
         if branch_force_delete(flags):
             ctx.asks.append("git branch -D deletes a branch even if it is not merged; confirm that the work is "
@@ -665,8 +753,12 @@ def gh_rule(args: List[str], ctx: Optional[Ctx] = None) -> None:
     if (group, action) == ("pr", "create") and ctx is not None:
         require_gate_evidence(ctx, ctx.cwd)
         require_unchanged_gates(ctx, ctx.cwd)
-    if (group, action) == ("pr", "review") and any(f in ("--approve", "-a") for f in flags):
+    if (group, action) == ("pr", "review") and _has_flag(flags, "--approve", "a"):
         raise Deny("agents must not approve PRs")
+    if group == "alias":
+        raise Deny("gh aliases can hide a merge or an approval; gh alias is not allowed")
+    if group == "label" and action not in ("list", "view", ""):
+        raise Deny("changing repository labels is not allowed (agent-ready is a person's approval)")
     if group == "repo" and action in ("delete", "edit", "archive", "unarchive", "rename", "transfer"):
         raise Deny("repository administration is not allowed")
     if group == "release" and action in ("create", "delete", "upload", "edit"):
@@ -682,12 +774,14 @@ def gh_rule(args: List[str], ctx: Optional[Ctx] = None) -> None:
                 method = args[idx + 1].upper()
             elif a.startswith("--method="):
                 method = a.split("=", 1)[1].upper()
+            elif a.startswith("-X") and len(a) > 2:  # -XPUT, -X=PUT
+                method = a[2:].lstrip("=").upper()
         endpoint = pos[1] if len(pos) > 1 else ""
-        body = any(f in ("-f", "-F", "--field", "--raw-field", "--input") for f in flags)
-        if endpoint == "graphql":
-            if "mutation" in " ".join(args).lower():
-                raise Deny("GraphQL mutations are not allowed")
-        elif (method and method != "GET") or (body and method is None):
+        body = (_has_flag(flags, "--field") or _has_flag(flags, "--raw-field") or _has_flag(flags, "--input")
+                or any(f.startswith(("-f", "-F")) for f in flags))
+        if endpoint.rstrip("/").lower().endswith("graphql") or "graphql" in endpoint.lower():
+            raise Deny("gh api graphql can mutate anything; read with the plain gh commands")
+        if (method and method != "GET") or (body and method is None):
             raise Deny("gh api writes are not allowed")
 
 
@@ -796,8 +890,9 @@ def rm_rule(args: List[str]) -> None:
     if recursive and force:
         raise Deny("rm -rf is not allowed")
     targets = [a for a in args if not a.startswith("-")]
-    bad = {"/", "~", "$HOME", "${HOME}", ".", "..", "*", "./*", "/*", ".git", "~/", "$HOME/"}
-    if recursive and any(t in bad for t in targets):
+    bad = {"/", "~", "$HOME", "${HOME}", ".", "..", "*", "./*", "/*", ".git", "~/", "$HOME/", os.path.expanduser("~")}
+    if recursive and any(t in bad or t.rstrip("*").rstrip("/") in bad or t.rstrip("*").rstrip("/") == ""
+                         for t in targets):
         raise Deny("recursive removal of a dangerous target is not allowed")
 
 
@@ -830,15 +925,44 @@ ENV_BASENAME = re.compile(r"^(\.env(rc)?(\..+)?|.+\.env)$")
 ENV_SAFE_SUFFIX = {"example", "sample", "template", "dist", "defaults", "tpl"}
 
 
+ENV_SAMPLES = (".env", ".envrc", ".env.local", ".env.production", ".env.development", "prod.env", "app.env")
+
+
 def is_env_path(word: str) -> bool:
     candidates = {word, word.rsplit("=", 1)[-1]}
     for cand in candidates:
         cand = re.sub(r"^[0-9]*[<>]+&?", "", cand).rstrip("/")
         name = os.path.basename(cand)
-        if "*" in name or "?" in name:
-            if name.startswith(".env") or name.endswith(".env"):
+        if any(ch in name for ch in "*?["):
+            # A glob that could expand to an env file (`.e*`, `?env`, `.[e]nv`, `*.env`); one made only of
+            # wildcards (`*`) is not asked about, a shell does not match dotfiles with it.
+            if re.search(r"[A-Za-z0-9_.]", name) and any(fnmatch.fnmatchcase(x, name) for x in ENV_SAMPLES):
                 return True
         if ENV_BASENAME.match(name) and name.rsplit(".", 1)[-1] not in ENV_SAFE_SUFFIX:
+            return True
+    return False
+
+
+# Credentials of the person running the session, outside the repo. An agent has no use for them.
+CRED_DIRS = {".ssh", ".aws", ".gnupg", ".kube"}
+HOME_FILES = (".netrc", ".npmrc", ".config/gh/hosts.yml", ".docker/config.json", ".pgpass")
+SECRET_VAR = re.compile(r"\$\{?[A-Za-z0-9_]*(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)[A-Za-z0-9_]*", re.I)
+
+
+def is_secret_path(word: str) -> bool:
+    for cand in {word, word.rsplit("=", 1)[-1]}:
+        cand = re.sub(r"^[0-9]*[<>]+&?", "", cand)
+        if not cand:
+            continue
+        home = os.path.expanduser("~")
+        norm = cand.replace("${HOME}", home).replace("$HOME", home)
+        norm = os.path.normpath(os.path.expanduser(norm))
+        comps = norm.split(os.sep)
+        if any(c in CRED_DIRS for c in comps):
+            return True
+        if re.fullmatch(r"/proc/(self|\d+|\*)/environ", norm):
+            return True
+        if os.path.isabs(norm) and any(norm == os.path.join(home, f) for f in HOME_FILES):
             return True
     return False
 
@@ -934,7 +1058,40 @@ CODE_PATTERNS = [
 ]
 
 
-def code_scan(code: str) -> None:
+INLINE_FLAGS = {"python": "c", "node": "ep", "perl": "eE", "ruby": "e", "php": "r", "bun": "e", "deno": ""}
+INLINE_LONG = ("--eval", "--print", "--command")
+
+
+def inline_code(exe: str, args: List[str]) -> List[str]:
+    """The code strings that `exe` runs from its command line (`-c`, `-e`, `-p`, `-r`, `--eval=...`)."""
+    base = re.sub(r"\d+(\.\d+)*$", "", exe)
+    letters = INLINE_FLAGS.get(base, "ceprE")
+    found = []
+    for idx, a in enumerate(args):
+        nxt = args[idx + 1] if idx + 1 < len(args) else ""
+        if a in INLINE_LONG:
+            found.append(nxt)
+        elif a.startswith(tuple(l + "=" for l in INLINE_LONG)):
+            found.append(a.split("=", 1)[1])
+        elif a.startswith("-") and not a.startswith("--") and len(a) > 1:
+            for pos, ch in enumerate(a[1:], 1):
+                if ch in letters:
+                    found.append(a[pos + 1:] or nxt)  # `-c code`, `-ccode`, `-Sc code`
+                    break
+        elif base == "deno" and a == "eval":
+            found.append(nxt)
+    return found
+
+
+def code_scan(code: str, deny_paths: tuple = ()) -> None:
+    for token in re.findall(r"[^\s'\"(),;=]+", code):
+        if path_denied(token, deny_paths):
+            raise Deny("inline code reads a protected directory (deny_paths)")
+        if is_secret_path(token):
+            raise Deny("inline code reads credentials of the person running the session")
+    if SECRET_VAR.search(code) or re.search(r"environ|getenv|process\.env|ENV\[", code) and re.search(
+            r"KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL", code, re.I):
+        raise Deny("inline code reads a variable that looks like a secret")
     if CODE_PROTECTED.search(code):
         raise Deny("inline code touches the harness's own files (.harness/, .claude/settings*, run logs, .git/)")
     for rx, why in CODE_PATTERNS:
@@ -962,10 +1119,9 @@ def analyze(words: List[str], cmd: Cmd, ctx: Ctx, depth: int = 0) -> None:
     # A `< file` in front of the command feeds it like one after it (`<script bash`).
     lead_stdin = any(x.startswith("<") for x in words[:len(words) - len(w)])
 
-    if ctx.unattended:
-        for word in words[:len(words) - len(w)]:  # assignments and `env` options in front of the command
-            if RISKY_GIT_ENV.match(word):
-                raise Deny("unattended runs may not set %s: it changes what git runs" % word.split("=")[0])
+    for word in words[:len(words) - len(w)]:  # assignments and `env` options in front of the command
+        if RISKY_GIT_ENV.match(word):
+            raise Deny("%s may not be set: it changes what git runs" % word.split("=")[0])
     if "$" in exe:
         raise Deny("command name comes from a variable or substitution; cannot inspect it")
     if exe in ("cd", "pushd") and args and not args[0].startswith("-"):
@@ -977,6 +1133,10 @@ def analyze(words: List[str], cmd: Cmd, ctx: Ctx, depth: int = 0) -> None:
             raise Deny("access to .env files is not allowed")
         if path_denied(word, ctx.deny_paths):
             raise Deny("access to a protected directory is not allowed (deny_paths)")
+        if is_secret_path(word):
+            raise Deny("access to credentials of the person running the session (~/.ssh, ~/.aws, ...) is not allowed")
+        if SECRET_VAR.search(word):
+            raise Deny("a variable that looks like a secret (KEY, TOKEN, SECRET, PASSWORD) may not be used")
 
     check_bash_writes(exe, args, words, ctx)
 
@@ -1009,9 +1169,8 @@ def analyze(words: List[str], cmd: Cmd, ctx: Ctx, depth: int = 0) -> None:
         elif cmd.after_pipe or cmd.heredoc or lead_stdin or any(a.startswith("<") for a in args):
             raise Deny("feeding a shell from a pipe/heredoc/stdin cannot be inspected")
     elif exe in INLINE_INTERPRETERS or re.match(r"^python3\.\d+$", exe):
-        for idx, a in enumerate(args):
-            if a in ("-c", "-e", "-p", "--eval", "--print") and idx + 1 < len(args):
-                code_scan(args[idx + 1])
+        for code in inline_code(exe, args):
+            code_scan(code, ctx.deny_paths)
         if cmd.after_pipe or cmd.heredoc or lead_stdin:
             raise Deny("feeding an interpreter from a pipe/heredoc cannot be inspected")
 
