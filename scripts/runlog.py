@@ -441,6 +441,88 @@ def gates_status(cwd: str, cfg: Optional[str], unattended: bool = False) -> Tupl
 
 
 # --------------------------------------------------------------------------
+# What the run changed that decides whether its gates mean anything
+# --------------------------------------------------------------------------
+PROTECTED_PATHS_KEY = re.compile(r"^\s*protected_paths\s*:\s*\[([^\]]*)\]")
+# A file that is a test by its name or its folder, whatever the stack.
+TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|specs?)/|(^|/)test_[^/]*\.py$|_test\.(py|go|rb|rs)$|\.(test|spec)\.[A-Za-z]+$")
+
+
+def protected_patterns(cfg: str) -> List[str]:
+    """`guard.protected_paths` from the config (a one-line flow list), or []."""
+    for line in _lines(cfg):
+        m = PROTECTED_PATHS_KEY.match(line)
+        if m:
+            return [x.strip().strip("'\"") for x in m.group(1).split(",") if x.strip().strip("'\"")]
+    return []
+
+
+def _matches(path: str, pattern: str) -> bool:
+    """A pattern with no `/` matches the file name anywhere (`package.json`, `vitest.config.*`); one with a
+    `/` matches the path from the repo root, `**` standing for any folders (`tests/**`)."""
+    import fnmatch
+    if "/" not in pattern:
+        return fnmatch.fnmatchcase(os.path.basename(path), pattern)
+    rx = re.escape(pattern).replace(r"\*\*", ".*").replace(r"\*", "[^/]*").replace(r"\?", "[^/]")
+    return re.fullmatch(rx, path) is not None
+
+
+def protected_changes(cwd: str, cfg: str) -> Optional[Dict[str, List[str]]]:
+    """What a branch changed that lets it pass its own gates without fixing anything, against the base branch.
+
+    {"changed": files matching `guard.protected_paths` that were modified or deleted,
+     "deleted_tests": test files that were deleted}. Adding a file never counts (a new test is the point).
+    None when the comparison cannot be made."""
+    base = config_value(cfg, "base_branch")
+    top = _git(cwd, "rev-parse", "--show-toplevel")
+    if not base or not top:
+        return None
+    mb = _git(cwd, "merge-base", "origin/%s" % base, "HEAD")
+    if not mb:
+        return None
+    try:
+        r = subprocess.run(["git", "-C", top, "diff", "--name-status", "--no-renames", "-z", mb],
+                           capture_output=True, timeout=30)
+    except Exception:
+        return None
+    if r.returncode != 0:
+        return None
+    parts = r.stdout.decode("utf-8", "surrogateescape").split("\0")
+    patterns = protected_patterns(cfg)
+    changed, deleted = [], []
+    for status, path in zip(parts[0::2], parts[1::2]):
+        if not path or status.startswith("A"):
+            continue
+        if any(_matches(path, pat) for pat in patterns):
+            changed.append(path)
+        if status.startswith("D") and TEST_PATH.search(path):
+            deleted.append(path)
+    return {"changed": sorted(set(changed)), "deleted_tests": sorted(set(deleted))}
+
+
+def protected_status(cwd: str, cfg: Optional[str]) -> Tuple[bool, str]:
+    """(True, "") when the branch changed no protected file and deleted no test; else why not.
+    An unattended run that cannot say refuses."""
+    if not cfg:
+        return True, ""
+    found = protected_changes(cwd, cfg)
+    if found is None:
+        return False, ("cannot compare this branch with origin/%s to see whether it changed protected files "
+                       "or deleted tests (git fetch origin %s)" % (config_value(cfg, "base_branch"),
+                                                                   config_value(cfg, "base_branch")))
+    return not (found["changed"] or found["deleted_tests"]), describe_changes(found)
+
+
+def describe_changes(found: Dict[str, List[str]]) -> str:
+    parts = []
+    if found["changed"]:
+        parts.append("changed protected files (guard.protected_paths): %s" % ", ".join(found["changed"]))
+    if found["deleted_tests"]:
+        parts.append("deleted test files: %s" % ", ".join(found["deleted_tests"]))
+    return "; ".join(parts)
+
+
+# --------------------------------------------------------------------------
 # Verify a result against the log
 # --------------------------------------------------------------------------
 SUCCESS = ("pr_opened", "auto_merge_queued")
@@ -471,6 +553,11 @@ def verify(root: str, slug: str) -> Tuple[int, List[str]]:
     if data.get("status") in SUCCESS:
         problems += ["gate %s: the run reports success, but the result leaves out this configured gate" % n
                      for n in sorted(gates) if n not in claimed]
+    if data.get("status") in SUCCESS:
+        wt = os.path.join(folder, slug)
+        found = protected_changes(wt, cfg) if os.path.isdir(wt) else None
+        if found and (found["changed"] or found["deleted_tests"]):
+            problems.append("the run reports success, but it %s: a person must review it" % describe_changes(found))
     if not claims:
         return (1, problems) if problems else (0, ["no gate is claimed as passed; nothing to check"])
     if not os.path.isfile(log_file(root, slug)):

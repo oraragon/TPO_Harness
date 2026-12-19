@@ -62,7 +62,7 @@ Every field is present; what does not apply is `null`, `{}` or `[]`. The exact r
 | `skill` | `feature`, `fix` or `cleanup` |
 | `issue` | The issue's number, or `null` |
 | `status` | `pr_opened`, `auto_merge_queued`, `needs-human`, `failed` or `refused` |
-| `reason` | `null` when a PR was opened or queued; otherwise one of `unclear`, `too-large`, `not-ready`, `limit-iterations`, `limit-minutes`, `gates-red`, `blockers`, `guard-denied`, `exists`, `error` |
+| `reason` | `null` when a PR was opened or queued; otherwise one of `unclear`, `too-large`, `not-ready`, `limit-iterations`, `limit-minutes`, `gates-red`, `blockers`, `protected-change`, `guard-denied`, `exists`, `error` |
 | `pr_url`, `branch` | As created, or `null` |
 | `worktree` | `.claude/worktrees/<slug>`, or `null` |
 | `gates` | `test`, `lint`, `build`, `typecheck`, each `passed`, `failed` or `not configured` (not in the config). Leave out a gate that is configured but did not run; `{}` when none ran. Never report a gate you did not run as `passed` |

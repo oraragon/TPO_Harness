@@ -524,6 +524,109 @@ class TestOneTestFile(unittest.TestCase):
             self.assertEqual(runlog.classify("npm test -- src/a.test.ts", gates), [])
 
 
+PROTECTED_CONFIG = CONFIG.replace("deny_paths: []", "deny_paths: []\n  protected_paths: [package.json, vitest.config.*, \"conf/**\"]")
+
+
+class TestProtectedChanges(unittest.TestCase):
+    """A run that changes what its gates run, or deletes a test, has gates that prove nothing (#27)."""
+
+    def setUp(self):
+        self.p = Project(PROTECTED_CONFIG)
+        self.addCleanup(self.p.close)
+        for name, text in (("package.json", '{"scripts":{"test":"vitest"}}\n'), ("vitest.config.ts", "x\n"),
+                           ("tests/a.test.ts", "t\n"), ("conf/x.yaml", "c\n"), ("src/a.ts", "s\n")):
+            path = os.path.join(self.p.root, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as fh:
+                fh.write(text)
+        run(self.p.root, "add", "-A")
+        run(self.p.root, "commit", "-q", "-m", "files")
+        run(self.p.root, "update-ref", "refs/remotes/origin/main", "HEAD")
+        run(self.p.wt, "merge", "-q", "main")
+
+    def found(self):
+        return runlog.protected_changes(self.p.wt, self.p.cfg)
+
+    def write(self, name, text):
+        path = os.path.join(self.p.wt, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as fh:
+            fh.write(text)
+
+    def test_a_branch_that_changes_nothing_protected_is_clean(self):
+        self.write("src/a.ts", "changed\n")
+        self.assertEqual(self.found(), {"changed": [], "deleted_tests": []})
+        self.assertEqual(runlog.protected_status(self.p.wt, self.p.cfg), (True, ""))
+
+    def test_editing_the_test_script_is_a_protected_change(self):          # AC1
+        self.write("package.json", '{"scripts":{"test":"true"}}\n')
+        self.assertEqual(self.found()["changed"], ["package.json"])
+        ok, why = runlog.protected_status(self.p.wt, self.p.cfg)
+        self.assertFalse(ok)
+        self.assertIn("package.json", why)
+
+    def test_a_pattern_without_a_slash_matches_in_any_folder_and_one_with_it_from_the_root(self):
+        self.write("vitest.config.ts", "off\n")
+        self.write("conf/x.yaml", "off\n")
+        self.assertEqual(self.found()["changed"], ["conf/x.yaml", "vitest.config.ts"])
+
+    def test_deleting_a_test_file_is_found_even_if_not_listed(self):       # AC2
+        os.remove(os.path.join(self.p.wt, "tests", "a.test.ts"))
+        found = self.found()
+        self.assertEqual(found["deleted_tests"], ["tests/a.test.ts"])
+        self.assertFalse(runlog.protected_status(self.p.wt, self.p.cfg)[0])
+
+    def test_a_committed_deletion_is_found_too(self):
+        run(self.p.wt, "rm", "-q", "tests/a.test.ts")
+        run(self.p.wt, "commit", "-q", "-m", "drop")
+        self.assertEqual(self.found()["deleted_tests"], ["tests/a.test.ts"])
+
+    def test_adding_a_test_file_is_allowed(self):                          # AC3
+        self.write("tests/new.test.ts", "n\n")
+        self.write("tests/test_more.py", "n\n")
+        self.assertEqual(self.found(), {"changed": [], "deleted_tests": []})
+
+    def test_a_missing_base_cannot_be_compared(self):
+        run(self.p.root, "update-ref", "-d", "refs/remotes/origin/main")
+        self.assertIsNone(self.found())
+        ok, why = runlog.protected_status(self.p.wt, self.p.cfg)
+        self.assertFalse(ok)
+        self.assertIn("cannot compare", why)
+
+    def test_an_unattended_push_is_refused_and_an_interactive_one_is_told(self):
+        self.p.pass_all()
+        self.write("package.json", '{"scripts":{"test":"true"}}\n')
+        self.p.pass_all()  # the gates are current: only the protected change stands in the way
+        payload = {"tool_name": "Bash", "cwd": self.p.wt, "tool_input": {"command": "git push -u origin harness/foo"},
+                   "permission_mode": "dontAsk"}
+        change = lambda cwd: runlog.protected_status(cwd, self.p.cfg)
+        with mock.patch.dict(os.environ, {"HARNESS_UNATTENDED": "1"}):
+            kind, why = guard.decide_full(payload, branch_fn=lambda c: "harness/foo", protected=("main",),
+                                          branch_prefix="harness/", change_check=change)
+        self.assertEqual(kind, "deny")
+        self.assertIn("protected files changed", why)
+        self.assertIn("package.json", why)
+        payload.pop("permission_mode")
+        with mock.patch.dict(os.environ, {"HARNESS_UNATTENDED": "0"}):
+            kind, why = guard.decide_full(payload, branch_fn=lambda c: "harness/foo", protected=("main",),
+                                          branch_prefix="harness/", change_check=change)
+        self.assertEqual(kind, "ask")
+        self.assertIn("package.json", why)
+
+    def test_verify_names_a_success_that_changed_protected_files(self):
+        self.p.pass_all()
+        self.write("tests/a.test.ts", "")
+        os.remove(os.path.join(self.p.wt, "tests", "a.test.ts"))
+        self.p.pass_all()
+        folder = os.path.join(self.p.root, ".claude", "worktrees")
+        data = {"status": "pr_opened", "gates": {"test": "passed", "lint": "passed", "build": "passed"}}
+        with open(os.path.join(folder, "foo.result.json"), "w") as fh:
+            json.dump(data, fh)
+        code, lines = runlog.verify(self.p.root, "foo")
+        self.assertEqual(code, 1)
+        self.assertIn("tests/a.test.ts", " ".join(lines))
+
+
 class TestGuardRule(unittest.TestCase):
     def setUp(self):
         self.p = Project()

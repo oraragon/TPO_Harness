@@ -9,7 +9,7 @@
     "skill": {"enum": ["feature", "fix", "cleanup"]},
     "issue": {"type": ["integer", "null"], "minimum": 1},
     "status": {"enum": ["pr_opened", "auto_merge_queued", "needs-human", "failed", "refused"]},
-    "reason": {"enum": [null, "unclear", "too-large", "not-ready", "limit-iterations", "limit-minutes", "gates-red", "blockers", "guard-denied", "exists", "error"]},
+    "reason": {"enum": [null, "unclear", "too-large", "not-ready", "limit-iterations", "limit-minutes", "gates-red", "blockers", "protected-change", "guard-denied", "exists", "error"]},
     "pr_url": {"type": ["string", "null"], "minLength": 1},
     "branch": {"type": ["string", "null"], "minLength": 1},
     "worktree": {"type": ["string", "null"], "pattern": "^\\.claude/worktrees/[A-Za-z0-9_][A-Za-z0-9._-]*$"},

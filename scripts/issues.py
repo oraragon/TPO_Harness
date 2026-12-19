@@ -44,6 +44,7 @@ NEXT_STEP = {
     "limit-minutes": "Read the worktree and the run log, then finish the work yourself or narrow the issue.",
     "gates-red": "A gate still fails in the worktree. Read the run log, fix the cause, and decide whether to run again.",
     "blockers": "A reviewer's blocking findings are still open. Read them in the worktree and decide.",
+    "protected-change": "The run changed a file the gates depend on (guard.protected_paths) or deleted a test, so its gates prove nothing. Review the diff before anything is merged.",
     "guard-denied": "The guard or the permissions refused something the run needed. Decide whether it should be allowed.",
     "exists": "A branch or worktree for this issue already exists. Continue from it or remove it.",
     "error": "The run failed on something unexpected. Read the run log.",

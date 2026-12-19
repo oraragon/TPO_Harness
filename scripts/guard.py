@@ -339,7 +339,8 @@ class Ctx:
     def __init__(self, cwd: str, branch_fn: Callable[[str], Optional[str]],
                  protected: tuple = DEFAULT_PROTECTED, deny_paths: tuple = (),
                  gate_check: Optional[Callable[[str], tuple]] = None,
-                 unattended: bool = False, branch_prefix: Optional[str] = None) -> None:
+                 unattended: bool = False, branch_prefix: Optional[str] = None,
+                 change_check: Optional[Callable[[str], tuple]] = None) -> None:
         # No one can answer a prompt: a push is silent for the agent's own branch and denied otherwise.
         self.unattended = unattended
         self.branch_prefix = branch_prefix
@@ -349,6 +350,8 @@ class Ctx:
         self.deny_paths = deny_paths
         # cwd -> (ok, reason): were the project's gates run and passing before this push or PR?
         self.gate_check = gate_check
+        # cwd -> (ok, description): did the branch change protected files or delete tests?
+        self.change_check = change_check
         self.asks: List[str] = []  # actions that need the user's confirmation, not a refusal
         self.control_flow = False  # the line used if/for/while/{ }/! around its commands
 
@@ -487,6 +490,20 @@ def require_gate_evidence(ctx: Ctx, cwd: str) -> None:
         raise Deny("gates are not verified: " + reason)
 
 
+def require_unchanged_gates(ctx: Ctx, cwd: str) -> None:
+    """A run that changed what its gates run, or deleted a test, has gates that prove nothing.
+    Unattended it may not push or open a PR (a person reviews it); interactively the push prompt says so."""
+    if ctx.change_check is None:
+        return
+    ok, reason = ctx.change_check(cwd)
+    if ok:
+        return
+    if ctx.unattended:
+        raise Deny("protected files changed: this run %s. Stop with needs-human (protected-change): "
+                   "a person must review it" % reason)
+    ctx.asks.append("this branch %s; check that no test was weakened" % reason)
+
+
 def require_unattended_push(global_args: List[str], rest: List[str], ctx: Ctx) -> None:
     """Allow only `git [-C dir] push [-u] origin <branch_prefix>name` when no one can answer a prompt.
 
@@ -578,6 +595,7 @@ def git_rule(args: List[str], ctx: Ctx) -> None:
             ctx.asks.append("git push publishes your commits to the remote; confirm")
         if not any(f in ("--dry-run", "-n") for f in flags):
             require_gate_evidence(ctx, cwd)
+            require_unchanged_gates(ctx, cwd)
     elif sub in ("commit", "merge", "cherry-pick", "revert", "rebase", "am"):
         cur = ctx.branch_fn(cwd)
         if cur in ctx.protected:
@@ -646,6 +664,7 @@ def gh_rule(args: List[str], ctx: Optional[Ctx] = None) -> None:
         raise Deny("merging PRs is a human decision")
     if (group, action) == ("pr", "create") and ctx is not None:
         require_gate_evidence(ctx, ctx.cwd)
+        require_unchanged_gates(ctx, ctx.cwd)
     if (group, action) == ("pr", "review") and any(f in ("--approve", "-a") for f in flags):
         raise Deny("agents must not approve PRs")
     if group == "repo" and action in ("delete", "edit", "archive", "unarchive", "rename", "transfer"):
@@ -1105,10 +1124,27 @@ def default_gate_check(payload: dict) -> Callable[[str], tuple]:
     return check
 
 
+def default_change_check(payload: dict) -> Callable[[str], tuple]:
+    """The protected-files check from runlog.py. It applies inside a harness worktree only, where an agent
+    works; the main checkout and projects without a config are not checked."""
+    cfg = find_config(payload)
+
+    def check(cwd: str) -> tuple:
+        try:
+            import runlog
+            if not cfg or not runlog.locate(cwd, cfg)[2]:
+                return True, ""
+            return runlog.protected_status(cwd, cfg)
+        except Exception as exc:
+            return False, "could not check for protected changes (%s: %s)" % (type(exc).__name__, exc)
+    return check
+
+
 def decide_full(payload: dict, branch_fn: Callable[[str], Optional[str]] = real_branch,
                 protected: Optional[tuple] = None, deny_paths: Optional[tuple] = None,
                 gate_check: Optional[Callable[[str], tuple]] = None,
-                branch_prefix: Optional[str] = None) -> tuple:
+                branch_prefix: Optional[str] = None,
+                change_check: Optional[Callable[[str], tuple]] = None) -> tuple:
     """Return ("deny", reason), ("ask", reason) or (None, None). A deny always wins over an ask."""
     ctx = None
     file_asks: List[str] = []
@@ -1122,7 +1158,8 @@ def decide_full(payload: dict, branch_fn: Callable[[str], Optional[str]] = real_
             ctx = Ctx(cwd, branch_fn, prot, deny,
                       gate_check if gate_check is not None else default_gate_check(payload),
                       is_unattended(payload),
-                      branch_prefix if branch_prefix is not None else resolve_branch_prefix(payload))
+                      branch_prefix if branch_prefix is not None else resolve_branch_prefix(payload),
+                      change_check if change_check is not None else default_change_check(payload))
             check_command(str(tin.get("command", "")), ctx)
         elif tool in FILE_TOOLS:
             keys = ["file_path", "notebook_path", "path"] + (["pattern"] if tool == "Glob" else ["glob"])

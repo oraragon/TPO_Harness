@@ -16,6 +16,7 @@ At any step: stop, write the result (`unattended.md`) and end the run. Never ask
 | A gate still fails and you may not try again | `failed` | `gates-red` |
 | Blocking findings are still open and you may not try again | `needs-human` | `blockers` |
 | A limit is reached and neither of the two rows above applies | `needs-human` | `limit-iterations` or `limit-minutes` |
+| The guard refuses the push or the pull request with `protected files changed`: the run changed a file listed in `guard.protected_paths` (such as `package.json`'s scripts or a test runner's config) or deleted a test file | `needs-human` | `protected-change` |
 | The guard or the permissions deny something the run cannot do without | `failed` | `guard-denied` |
 | A precondition fails, `gh` or `git` fails, or anything else | `failed` | `error` |
 
@@ -57,6 +58,7 @@ As in the skill, with these differences:
 - Tell the `implementer`: the only test, lint and build commands that are allowed are the gate commands, exactly as the config writes them, and, if the config has `test_file`, that command followed by the path of one test file (for the tests of the code it changed); it cannot install anything; it deletes files with `git rm` and renames them with `git mv`.
 - Tell every reviewer: run one command per Bash call (`git diff …`, then `git status` on its own), with no `;`, `&&`, pipes or redirections, or it is refused and the review misses the diff. If a reviewer reports that it could not see the diff, launch it again with that instruction; if it still cannot, stop (`failed`, `guard-denied`).
 - Run each gate as the plain command (`unattended.md`, "Commands").
+- Do not edit a file the gates depend on (`guard.protected_paths` in the config) and do not delete a test: the guard refuses the push when the branch does, and the run ends `needs-human`. If the task cannot be done without it, stop (`needs-human`, `protected-change`) before pushing, and name the file in `blockers`.
 - When a limit stops the run, do not offer issues: put them in `followups`.
 
 ## Step 7: commit, push, pull request

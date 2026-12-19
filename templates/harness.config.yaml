@@ -64,6 +64,12 @@ guard:
   # and Glob are denied when they point inside (case-insensitive, whole path
   # components). One-line flow list, exactly this form. Example: [private-data]
   deny_paths: []
+  # Files the gates depend on (patterns: no `/` matches the file name anywhere, `**` spans
+  # folders). One-line flow list. An unattended run that modifies or deletes one cannot push
+  # or open a PR and ends needs-human; interactively the push prompt names the files.
+  # Adding a file never counts; deleting a test file always does. Example for a Node project:
+  # protected_paths: [package.json, vitest.config.*, tsconfig*.json, "tests/**"]
+  protected_paths: []
   # Before `git push` and `gh pr create` from a harness worktree, the guard checks
   # the run log (.git/harness/<slug>.run.jsonl, written by the plugin's hook, never
   # by an agent) for a passing run of every gate in `gates:` on exactly the files

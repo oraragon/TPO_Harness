@@ -593,6 +593,55 @@ def a_stopped_run_leaves_one_comment_and_the_needs_human_label(p):
 
 @scenario
 @with_project
+def a_run_that_changes_what_its_gates_run_ends_needs_human(p):
+    """Editing a protected file or deleting a test stops the push and the PR when unattended and ends
+    needs-human with the stop comment; adding a test does not stop anything."""
+    with open(os.path.join(p.root, ".harness", "config.yaml"), "a") as fh:
+        fh.write("  protected_paths: [a.txt]\n")
+    os.makedirs(os.path.join(p.root, "tests"))
+    with open(os.path.join(p.root, "tests", "t.test.ts"), "w") as fh:
+        fh.write("t\n")
+    git(p.root, "add", "tests")
+    git(p.root, "commit", "-q", "-m", "a test on the base")
+    git(p.root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(p.wt, "merge", "-q", "main")
+    push = "git push -u origin feat/foo"
+    # AC3: a new test file alone does not stop the run
+    os.makedirs(os.path.join(p.wt, "tests"), exist_ok=True)
+    with open(os.path.join(p.wt, "tests", "new.test.ts"), "w") as fh:
+        fh.write("n\n")
+    git(p.wt, "add", "-A")
+    git(p.wt, "commit", "-q", "-m", "new test")
+    p.gate_ran(0)
+    check(p.guard(push, unattended=True)[0] == "", "AC3: a new test file alone must not stop the run")
+    # AC1: the file the gates depend on is edited
+    with open(os.path.join(p.wt, "a.txt"), "w") as fh:
+        fh.write("the test script was edited\n")
+    git(p.wt, "commit", "-q", "-am", "edit")
+    p.gate_ran(0)
+    kind, reason = p.guard(push, unattended=True)
+    check(kind == "deny" and "protected files changed" in reason and "a.txt" in reason, "AC1: %r %r" % (kind, reason))
+    check(p.guard("gh pr create --base main --title t", unattended=True)[0] == "deny", "no PR either")
+    kind, reason = p.guard(push)
+    check(kind == "ask" and "a.txt" in reason, "interactively the prompt must name the file: %r %r" % (kind, reason))
+    # AC2: a test file of the base is deleted
+    git(p.wt, "checkout", "-q", "main", "--", "a.txt")
+    git(p.wt, "rm", "-q", "tests/t.test.ts")
+    git(p.wt, "commit", "-q", "-m", "drop the test")
+    p.gate_ran(0)
+    kind, reason = p.guard(push, unattended=True)
+    check(kind == "deny" and "deleted test files" in reason and "a.txt" not in reason, "AC2: %r %r" % (kind, reason))
+    # the run then ends needs-human, and the stop comment says why
+    where = {"branch": "feat/foo", "worktree": ".claude/worktrees/foo"}
+    check(write_result(p.wt, result_of("needs-human", "protected-change", **where))[0] == 0, "result not written")
+    done, calls = stop_cli(p.wt, "foo")
+    comments = [c for c in calls if c[:2] == ["issue", "comment"]]
+    check(done.returncode == 0 and len(comments) == 1 and "protected-change" in comments[0][-1],
+          "a stop comment naming the reason expected: %r" % calls)
+
+
+@scenario
+@with_project
 def unattended_run_creates_no_issues(p):
     """Follow-ups are drafts in the result: the guard refuses to create the issue itself."""
     create = "gh issue create --title t --body b --label harness:bug"
