@@ -8,7 +8,7 @@ Two jobs:
    `gh pr create` that ran, with its exit code. The harness writes the log, not the
    model. The guard also appends the commands it denied or asked about.
 2. Evidence: `gates_status()` tells the guard whether every configured gate passed,
-   after the last change to the branch's files, before a `git push` or `gh pr create`.
+   on exactly the files the checkout has now, before a `git push` or `gh pr create`.
 
 Where the log lives: `<project root>/.git/harness/<slug>.run.jsonl` for a session
 inside the worktree `<slug>`, and `<project root>/.git/harness/_main.run.jsonl` otherwise
