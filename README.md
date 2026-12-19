@@ -270,13 +270,14 @@ Lists finished worktrees and their local branches, asks, and removes only what y
 For a new game, a script creates the whole project, ready for the harness, without a model. Run it from a clone of this repository, in the folder that should hold the project:
 
 ```
-python3 <harness>/scripts/scaffold.py --stack vite-ts-game --name lab-game-x [--owner <account>]
+python3 <harness>/scripts/scaffold.py --stack vite-ts-game --name lab-game-x [--owner <account>] [--factory-account <login>]
 ```
 
 - **What you get:** a private GitHub repository with the harness labels, `main` and `development`, and a local checkout on `development` with the config, the permissions and passing gates. Pull requests target `development`, which like `main` takes no direct commit or push from an agent; `main` stays the default branch.
 - **Stack:** `vite-ts-game` (Vite, TypeScript and Vitest, a 390x844 portrait screen, empty: no demo or buttons, the first issue builds the base screen). It is the only one, and needs Node 20.19 or 22.12 or later.
 - **Choosing a stack:** `scaffold.py --list` prints every stack as JSON (name, `description` from its `stack.json`, gates) and changes nothing. A new stack is a folder in `templates/stacks/` with a `stack.json` that has a `description`.
-- **Options:** `--dir` (where to create it), `--author-name` and `--author-email` (default: your git identity), and `--headless-profile`, which also writes the [unattended](#unattended-runs) profile and leaves out the `ask` rule for `git push`.
+- **Server-side gate (#13):** once the repository exists the script also commits `.github/workflows/gates.yml` (the check `gates`: the config's gates, on pull requests into `development`), creates a ruleset on `main` (pull request with one approval, no force push, no delete: only the owner merges) and one on `development` (pull request, checks `gates` and `harness/review`, linear history, no direct or force push, no delete), and turns on "Allow auto-merge" with squash only and branch deletion after merge. The owner's role may bypass either ruleset only inside a pull request; the factory account is never a bypass actor. It reads everything back. The `harness/review` check is not posted by anything yet, so until it is, only the owner can merge into `development` (by bypass). **A private repository on GitHub's free plan cannot have rulesets:** the scaffold still succeeds, `protection` in its summary says what was not applied and why, `auto_merge_ready` is `false` and auto-merge stays off.
+- **Options:** `--factory-account <login>` (that account gets write access, as the identity of unattended runs; accepting its invitation is up to it), `--dir` (where to create it), `--author-name` and `--author-email` (default: your git identity), and `--headless-profile`, which also writes the [unattended](#unattended-runs) profile and leaves out the `ask` rule for `git push`.
 - **Output:** one JSON summary. It exits 1 on any failure and says whether a repository was left behind (`repo_created`). Nothing is created on GitHub until the gates pass, and it never touches a repository or folder that exists.
 - That protection is the guard's and the permission rules': GitHub does not enforce it, and it has been tried with the real `npm` and a stand-in for GitHub.
 
@@ -374,7 +375,7 @@ Open this repository only to change the harness itself.
 | `skills/` | The seven skills |
 | `agents/` | `implementer` and `reviewer` |
 | `hooks/` | Wires the guard and the run log |
-| `scripts/` | `guard.py`, `runlog.py`, `issues.py`, `result.py`, `scaffold.py` |
+| `scripts/` | `guard.py`, `runlog.py`, `issues.py`, `result.py`, `state.py`, `scaffold.py` |
 | `templates/` | Files copied into projects |
 | `references/` | Instructions shared by several skills |
 | `tests/` | Tests of the scripts and of the permission templates |

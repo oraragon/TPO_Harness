@@ -55,7 +55,7 @@ harness/                     # this repo (plugin + marketplace)
   agents/                    # implementer, reviewer
   skills/                    # init, prd, plan, feature, fix, review, cleanup
   hooks/                     # hooks.json
-  scripts/                   # guard.py, runlog.py, issues.py, result.py, scaffold.py
+  scripts/                   # guard.py, runlog.py, issues.py, result.py, state.py, scaffold.py
   templates/                 # CLAUDE.md, harness.config.yaml, settings.json, stacks/<name>/
   references/                # instructions shared by several skills
   tests/                     # tests of the scripts
@@ -340,7 +340,7 @@ The proposal written here on 2026-12-10 (autonomous orchestrator) was decided by
 | #10 | Unattended `/harness:fix` |
 | #11 | Unattended `/harness:cleanup` |
 | #12 | Approval per brief (signed file) |
-| #13 | Scaffold: rulesets, CI and auto-merge settings |
+| #13 | Scaffold: rulesets, CI and auto-merge settings. **Written 2026-12-19:** `scaffold.py` commits `.github/workflows/gates.yml` (from `templates/workflows/gates.yml` and the stack's `ci_setup`), then creates the rulesets for `main` and `development`, sets squash-only auto-merge and branch deletion, optionally adds `--factory-account` with write access, and reads each back; a failure is reported in `protection` and never fails the scaffold. Decided while building it: without rulesets (a private repository on the free plan) auto-merge is not switched on (9a: no server-side gate, no automatic merge); the owner role bypasses only inside a pull request, so a project is not stuck while nothing posts `harness/review`. **Not verified against GitHub:** AC1 and AC2 need a real repository on a plan with rulesets; the tests use a stand-in. |
 | #14 | Auto-merge into `development` |
 | #15 | Factory contract CLI |
 
