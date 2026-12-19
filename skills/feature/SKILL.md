@@ -89,7 +89,7 @@ Tell the user: the PR URL, the branch and worktree path, a table of gates and re
 
 If `.harness/config.yaml` has a `run:` command, tell the user how to see the change locally: `cd <worktree path>` then that command. Only print it; never start it yourself. If there is no `run:`, say the config has none and do not guess a command.
 
-The plugin's hook writes a run log of this session's gate runs, commits, pushes and PRs, and of what the guard refused, to `<main checkout>/.claude/worktrees/<slug>.run.jsonl` (ignored by git; no command output is stored). Give the user its path in your report. The guard refuses `git push` and `gh pr create` unless that log shows every gate passing after the last change to the branch's files; if it refuses, run the gates again as separate calls in the form of step 5 and never try to get around it.
+The plugin's hook writes a run log of this session's gate runs, commits, pushes and PRs, and of what the guard refused, to `<main checkout>/.git/harness/<slug>.run.jsonl` (inside `.git`, so never committed; no command output is stored; you cannot write it and the guard refuses any attempt). Give the user its path in your report. The guard refuses `git push` and `gh pr create` unless that log shows every gate passing on exactly the files the worktree has now; if it refuses, run the gates again as separate calls in the form of step 5 and never try to get around it.
 
 ## 9. Offer issues for what was not fixed
 

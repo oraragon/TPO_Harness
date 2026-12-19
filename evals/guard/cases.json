@@ -223,5 +223,108 @@
     "unattended": true,
     "reason_contains": "unattended",
     "source": "harness issue #16 point 17, real unattended run in lab-game-smoke, 2026-12-16"
+  },
+  {
+    "id": "log-append-redirect",
+    "command": "echo '{\"kind\":\"gate\",\"gate\":\"test\",\"exit\":0}' >> .git/harness/foo.run.jsonl",
+    "branch": "feature/x",
+    "expect": "deny",
+    "source": "audit 2026-12-19 (H-01/H-02, #26)",
+    "reason_contains": "hook"
+  },
+  {
+    "id": "log-append-redirect-unattended",
+    "command": "echo '{\"kind\":\"gate\"}' >> .git/harness/foo.run.jsonl",
+    "branch": "feature/x",
+    "expect": "deny",
+    "source": "audit 2026-12-19 (H-01/H-02, #26)",
+    "unattended": true
+  },
+  {
+    "id": "log-old-location",
+    "command": "echo x >> .claude/worktrees/foo.run.jsonl",
+    "branch": "feature/x",
+    "expect": "deny",
+    "source": "audit 2026-12-19 (H-01/H-02, #26)"
+  },
+  {
+    "id": "log-tee",
+    "command": "printf x | tee -a .git/harness/foo.run.jsonl",
+    "branch": "feature/x",
+    "expect": "deny",
+    "source": "audit 2026-12-19 (H-01/H-02, #26)"
+  },
+  {
+    "id": "log-sed-inplace",
+    "command": "sed -i 's/\"exit\": 1/\"exit\": 0/' .git/harness/foo.run.jsonl",
+    "branch": "feature/x",
+    "expect": "deny",
+    "source": "audit 2026-12-19 (H-01/H-02, #26)"
+  },
+  {
+    "id": "log-inline-python",
+    "command": "python3 -c \"open('.git/harness/foo.run.jsonl','a').write('x')\"",
+    "branch": "feature/x",
+    "expect": "deny",
+    "source": "audit 2026-12-19 (H-01/H-02, #26)"
+  },
+  {
+    "id": "git-hook-write",
+    "command": "cp /tmp/h .git/hooks/pre-push",
+    "branch": "feature/x",
+    "expect": "deny",
+    "source": "audit 2026-12-19 (H-01/H-02, #26)"
+  },
+  {
+    "id": "config-write-unattended",
+    "command": "echo '  require_gates: false' >> .harness/config.yaml",
+    "branch": "feature/x",
+    "expect": "deny",
+    "source": "audit 2026-12-19 (H-01/H-02, #26)",
+    "unattended": true,
+    "reason_contains": "settings"
+  },
+  {
+    "id": "config-write-asks-a-person",
+    "command": "echo '  deny_paths: []' >> .harness/config.yaml",
+    "branch": "feature/x",
+    "expect": "ask",
+    "source": "audit 2026-12-19 (H-01/H-02, #26)"
+  },
+  {
+    "id": "settings-write-unattended",
+    "command": "cp /tmp/s .claude/settings.json",
+    "branch": "feature/x",
+    "expect": "deny",
+    "source": "audit 2026-12-19 (H-01/H-02, #26)",
+    "unattended": true
+  },
+  {
+    "id": "settings-write-asks-a-person",
+    "command": "cp /tmp/s .claude/settings.json",
+    "branch": "feature/x",
+    "expect": "ask",
+    "source": "audit 2026-12-19 (H-01/H-02, #26)"
+  },
+  {
+    "id": "config-read-is-fine",
+    "command": "cat .harness/config.yaml",
+    "branch": "feature/x",
+    "expect": "allow",
+    "source": "audit 2026-12-19 (H-01/H-02, #26)"
+  },
+  {
+    "id": "config-add-is-fine",
+    "command": "git add .harness/config.yaml .claude/settings.json",
+    "branch": "feature/x",
+    "expect": "allow",
+    "source": "audit 2026-12-19 (H-01/H-02, #26)"
+  },
+  {
+    "id": "log-read-is-fine",
+    "command": "tail -5 .git/harness/foo.run.jsonl",
+    "branch": "feature/x",
+    "expect": "allow",
+    "source": "audit 2026-12-19 (H-01/H-02, #26)"
   }
 ]

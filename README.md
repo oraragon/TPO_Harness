@@ -363,7 +363,7 @@ It also asks you to confirm every `git push`.
 
 **Know its limits.** It is a local safety net against mistakes, not a security boundary: it cannot see what a script does once run, and it does not apply to sessions without the plugin. For a real merge gate, turn on branch protection on GitHub. The harness also does not limit spending: set that limit in your Anthropic account, and for unattended runs with `--max-budget-usd`. To report a way around the guard, see [SECURITY.md](SECURITY.md).
 
-Each run keeps a log of its gate runs, commits, pushes and refusals in `.claude/worktrees/<name>.run.jsonl`.
+Each run keeps a log of its gate runs, commits, pushes and refusals in `.git/harness/<name>.run.jsonl`, inside `.git` so it is never committed. Only the plugin's hook writes it, and the guard refuses an agent that tries (it also refuses writes to `.git/`, `.harness/` and `.claude/settings*`; in the main checkout a person is asked to confirm). A gate counts when it is its own Bash call and the files are exactly as they were when it ran.
 
 ## Working on the harness
 

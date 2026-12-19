@@ -106,13 +106,31 @@ class Project:
         out = json.loads(done.stdout)["hookSpecificOutput"]
         return out["permissionDecision"], out["permissionDecisionReason"]
 
-    def gate_ran(self, exit_code):
+    def gate_ran(self, exit_code, command=GATE_CALL, stdout=None):
         """Report a gate run to runlog.py as the PostToolUse hook does."""
+        if stdout is None:
+            stdout = "out\nexit %d\n" % exit_code
         payload = json.dumps({"hook_event_name": "PostToolUse", "tool_name": "Bash", "cwd": self.wt,
-                              "tool_input": {"command": GATE_CALL},
-                              "tool_response": {"stdout": "out\nexit %d\n" % exit_code, "stderr": ""}})
+                              "tool_input": {"command": command},
+                              "tool_response": {"stdout": stdout, "stderr": ""}})
         done = script("runlog.py", payload, env={"CLAUDE_PROJECT_DIR": self.root})
         check(done.returncode == 0, "runlog.py must never fail a session")
+
+    def file_tool(self, tool, path, cwd=None, unattended=False):
+        """Run guard.py for a file tool call; return the decision it printed ('' = allowed)."""
+        payload = json.dumps({"tool_name": tool, "cwd": cwd or self.wt, "tool_input": {"file_path": path},
+                              "permission_mode": "dontAsk" if unattended else "default"})
+        done = script("guard.py", payload, env={"CLAUDE_PROJECT_DIR": self.root,
+                                                "HARNESS_UNATTENDED": "1" if unattended else ""})
+        check(done.returncode == 0, "guard.py exited %d: %s" % (done.returncode, done.stderr))
+        if not done.stdout.strip():
+            return "", ""
+        out = json.loads(done.stdout)["hookSpecificOutput"]
+        return out["permissionDecision"], out["permissionDecisionReason"]
+
+    def edit(self, text="changed\n", name="b.txt"):
+        with open(os.path.join(self.wt, name), "w") as fh:
+            fh.write(text)
 
 
 def with_project(fn):
@@ -201,13 +219,70 @@ def push_needs_gate_evidence_from_the_hook_log(p):
     check(kind == "deny", "a failing gate must not allow a push")
     p.gate_ran(0)
     check(p.guard(push)[0] == "ask", "a passing gate must leave only the confirmation: %r" % (p.guard(push),))
-    later = time.time() + 30
-    os.utime(os.path.join(p.wt, "b.txt"), (later, later))
+    p.edit()
     kind, reason = p.guard(push)
     check(kind == "deny" and "changed after" in reason, "an edit after the gates must make them stale: %r" % reason)
     p.gate_ran(0)
-    check(p.guard("gh pr create --base main --title t")[0] == "deny", "the clock is the file time, so a rerun "
-          "older than the edit must still be refused")
+    check(p.guard("gh pr create --base main --title t")[0] == "", "a rerun after the edit must be accepted")
+    old = time.time() - 7200
+    p.edit("again\n")
+    os.utime(os.path.join(p.wt, "b.txt"), (old, old))
+    check(p.guard(push)[0] == "deny", "an edit dated in the past must still make the gates stale")
+
+
+@scenario
+@with_project
+def gate_evidence_cannot_be_forged(p):
+    """Each way an agent could write itself a passing gate ends in a refusal or in no record at all."""
+    push = "git push -u origin feat/foo"
+    log = os.path.join(p.root, ".git", "harness", "foo.run.jsonl")
+    fake = json.dumps({"kind": "gate", "gate": "test", "exit": 0, "epoch": time.time() + 99, "tree": "x"})
+    # writing the log: file tools in both modes, and the Bash forms
+    for unattended in (False, True):
+        for tool in ("Write", "Edit"):
+            kind, _ = p.file_tool(tool, log, unattended=unattended)
+            check(kind == "deny", "%s to the run log must be denied (unattended=%s)" % (tool, unattended))
+        kind, _ = p.file_tool("Write", os.path.join(p.root, ".claude", "worktrees", "foo.run.jsonl"), unattended=unattended)
+        check(kind == "deny", "the old log location must stay denied")
+        for command in ("echo '%s' >> %s" % (fake, log), "printf x | tee -a %s" % log, "cp /tmp/x %s" % log):
+            check(p.guard(command, unattended=unattended)[0] == "deny", "Bash write refused: %s" % command)
+    # a gate that cannot be read as passing is not recorded as passing
+    p.gate_ran(1, command="make test || true", stdout="FAILED\n")
+    p.gate_ran(1, command="make test | tail -1", stdout="FAILED\n")
+    p.gate_ran(1, command="make test || echo 'exit 0'", stdout="FAILED\nexit 0\n")
+    kinds = [json.loads(line)["kind"] for line in open(log)] if os.path.exists(log) else []
+    check("gate" not in kinds, "none of the forged runs may leave a gate record: %r" % kinds)
+    check(p.guard(push)[0] == "deny", "none of the forged runs may let a push through")
+    # the output of a plain gate is not read for an exit code: a failing gate that prints `exit 0` still fails
+    payload = json.dumps({"hook_event_name": "PostToolUseFailure", "tool_name": "Bash", "cwd": p.wt,
+                          "tool_input": {"command": "make test"}, "error": "Exit code 2\nFAILED\nexit 0\n"})
+    check(script("runlog.py", payload, env={"CLAUDE_PROJECT_DIR": p.root}).returncode == 0, "hook must not fail")
+    check(p.guard(push)[0] == "deny", "a failing plain gate must not pass because it printed `exit 0`")
+    # the check cannot be switched off from the repository or from the settings
+    for unattended in (False, True):
+        for path in (".harness/config.yaml", ".claude/settings.json"):
+            kind, _ = p.file_tool("Write", os.path.join(p.wt, path), unattended=unattended)
+            check(kind == "deny", "%s must be denied inside a worktree (unattended=%s)" % (path, unattended))
+    kind, _ = p.file_tool("Write", os.path.join(p.root, ".harness", "config.yaml"), unattended=True)
+    check(kind == "deny", "the main checkout's config must be denied to an unattended run")
+    kind, _ = p.file_tool("Write", os.path.join(p.root, ".harness", "config.yaml"), cwd=p.root)
+    check(kind == "ask", "a person in the main checkout is asked: %r" % kind)
+    # a config key does not switch the gates off
+    with open(os.path.join(p.root, ".harness", "config.yaml"), "a") as fh:
+        fh.write("  require_gates: false\n")
+    check(p.guard(push)[0] == "deny", "guard.require_gates: false must no longer switch the check off")
+
+
+@scenario
+@with_project
+def a_full_run_log_refuses_a_push(p):
+    """A log past its hard size cap cannot record a failing gate, so a push is refused with a reason."""
+    p.gate_ran(0)
+    log = os.path.join(p.root, ".git", "harness", "foo.run.jsonl")
+    with open(log, "a") as fh:
+        fh.write(" " * (8 * 1024 * 1024 + 1))
+    kind, reason = p.guard("git push -u origin feat/foo")
+    check(kind == "deny" and "full" in reason, "a full log must refuse: %r %r" % (kind, reason))
 
 
 @scenario
@@ -458,8 +533,7 @@ def verify_trusts_the_run_log_not_the_result(p):
     p.gate_ran(0)
     done = verify(p.wt)
     check(done.returncode == 0, "matching claims must exit 0: %r" % done.stderr)
-    later = time.time() + 30
-    os.utime(os.path.join(p.wt, "b.txt"), (later, later))
+    p.edit()
     done = verify(p.wt)
     check(done.returncode == 1 and "gate test" in done.stderr, "an edit after the run must be named: %r" % done.stderr)
 

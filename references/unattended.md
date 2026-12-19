@@ -71,4 +71,4 @@ Every field is present; what does not apply is `null`, `{}` or `[]`. The exact r
 | `blockers` | Open blocking findings, one string each |
 | `followups` | Drafts of issues for what was not fixed, each with `label` (`harness:bug`, `harness:feature`, `harness:idea`), `title` and `body`. Drafts only: create nothing |
 | `approval` | `{"via": "agent-ready"}`, or `null` when there is none |
-| `run_log` | `.claude/worktrees/<slug>.run.jsonl`, or `null` |
+| `run_log` | `.git/harness/<slug>.run.jsonl` of the main checkout, or `null` |

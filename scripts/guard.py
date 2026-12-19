@@ -62,6 +62,7 @@ class _Parser:
         self.after_pipe = False
         self.heredoc = False
         self.pending: List[tuple] = []  # (delimiter, quoted)
+        self.seps = 0  # command separators seen: newline, ; | & ( )
 
     def end_word(self) -> None:
         if self.in_word:
@@ -218,6 +219,7 @@ class _Parser:
                 self.end_word()
                 self.i += 1
             elif c == "\n":
+                self.seps += 1
                 self.end_cmd()
                 self.i += 1
                 if self.pending:
@@ -226,9 +228,11 @@ class _Parser:
                 end = s.find("\n", self.i)
                 self.i = n if end < 0 else end
             elif c == ";":
+                self.seps += 1
                 self.end_cmd()
                 self.i += 1
             elif c == "|":
+                self.seps += 1
                 pipe = not s.startswith("||", self.i)
                 self.i += 1 if pipe else 2
                 if pipe and self.i < n and s[self.i] == "&":
@@ -242,9 +246,11 @@ class _Parser:
                     self.in_word = True
                     self.i += 1
                 else:
+                    self.seps += 1
                     self.i += 2 if nxt == "&" else 1
                     self.end_cmd()
             elif c in "()":
+                self.seps += 1
                 self.end_cmd()
                 self.i += 1
             elif c == "<" and s.startswith("<<", self.i) and not s.startswith("<<<", self.i):
@@ -287,6 +293,20 @@ def parse(command: str, depth: int = 0) -> List[Cmd]:
     out: List[Cmd] = []
     _Parser(command, depth, out).run()
     return out
+
+
+def parse_simple(command: str) -> Optional[List[str]]:
+    """The words of `command` when it is exactly one simple command: no `;`, `&&`, `||`, `|`, `&`,
+    newline or subshell, no `$(...)` or backticks, no heredoc. None otherwise (or when it cannot be read)."""
+    out: List[Cmd] = []
+    try:
+        p = _Parser(command.strip(), 0, out)
+        p.run()
+    except Deny:
+        return None
+    if len(out) != 1 or p.seps or out[0].heredoc:
+        return None
+    return out[0].words
 
 
 # --------------------------------------------------------------------------
@@ -619,6 +639,103 @@ def gh_rule(args: List[str], ctx: Optional[Ctx] = None) -> None:
             raise Deny("gh api writes are not allowed")
 
 
+# --------------------------------------------------------------------------
+# The harness's own files. An agent that can write them can write its own evidence or switch the checks
+# off, so they are not configurable and not left to the permission profile.
+#   always  the run logs and anything inside .git (hooks, config, the log folder): only the harness's
+#           hook writes them
+#   config  .harness/ and .claude/settings*: refused to agents (unattended runs, and anything inside
+#           a worktree); a person's own session in the main checkout is asked to confirm
+# --------------------------------------------------------------------------
+SETTINGS_FILE = re.compile(r"^settings(\..+)?\.json$")
+WORKTREE_SEG = "/.claude/worktrees/"
+OUT_REDIRECT = re.compile(r"^(?:\d*|&)(?:>>|>\|?|>)(?!&)(.*)$")
+WRITE_EXES = {"tee", "cp", "mv", "install", "ln", "rsync", "dd", "truncate", "touch", "rm", "rmdir", "unlink",
+              "shred", "chmod", "chown", "chgrp", "ed", "ex", "vi", "vim", "nano", "patch", "mkdir", "curl",
+              "wget", "scp", "sftp", "tar", "unzip", "zip", "cat_into"}
+INPLACE_EXES = {"sed", "perl", "ruby", "awk", "gawk", "python", "python3", "node"}
+GIT_WRITE_SUBS = {"checkout", "restore", "rm", "mv", "apply", "clean", "stash", "reset", "switch"}
+CODE_PROTECTED = re.compile(r"(^|[\s/'\"=(])\.harness(/|['\"\s)]|$)|\.claude/settings|\.run\.jsonl|(^|[\s/'\"=(])\.git/")
+
+
+def _abs(path: str, cwd: str) -> str:
+    path = os.path.expanduser(path)
+    return os.path.normpath(path if os.path.isabs(path) else os.path.join(cwd, path))
+
+
+def protected_kind(path: str, cwd: str) -> Optional[str]:
+    """"always", "config" or None for the file `path` (relative to `cwd`)."""
+    if not path or "$" in path:
+        return None
+    full = os.path.realpath(_abs(path, cwd))
+    comps = [c.lower() for c in full.split(os.sep) if c]
+    if comps and comps[-1].endswith(".run.jsonl"):
+        return "always"
+    if ".git" in comps:
+        return "always"
+    if ".harness" in comps:
+        return "config"
+    for i, c in enumerate(comps[:-1]):
+        if c == ".claude" and SETTINGS_FILE.match(comps[i + 1]):
+            return "config"
+    return None
+
+
+def check_protected_write(path: str, ctx_cwd: str, unattended: bool, asks: List[str], deleting: bool = False) -> None:
+    kind = protected_kind(path, ctx_cwd)
+    if kind is None:
+        return
+    full = os.path.realpath(_abs(path, ctx_cwd))
+    in_worktree = WORKTREE_SEG in full + "/" or WORKTREE_SEG in os.path.abspath(ctx_cwd) + "/"
+    person = not unattended and not in_worktree
+    if kind == "always":
+        if deleting and person and full.endswith(".run.jsonl"):
+            asks.append("this deletes a run log (the record of a session's gates and refusals); confirm")
+            return
+        raise Deny("%s is written only by the harness's own hook (run logs and .git are not for agents to write)"
+                   % os.path.basename(full))
+    if not person:
+        raise Deny("%s holds the harness's own settings (.harness/ and .claude/settings*); an agent may not "
+                   "write it, a person edits it" % os.path.basename(full))
+    asks.append("this changes the harness's own settings (%s); confirm" % os.path.basename(full))
+
+
+def redirect_targets(words: List[str]) -> List[str]:
+    out, i = [], 0
+    while i < len(words):
+        m = OUT_REDIRECT.match(words[i])
+        if m:
+            if m.group(1):
+                out.append(m.group(1).lstrip("|"))
+            elif i + 1 < len(words):
+                out.append(words[i + 1])
+                i += 1
+        i += 1
+    return out
+
+
+def check_bash_writes(exe: str, args: List[str], words: List[str], ctx: "Ctx") -> None:
+    """Deny a command that writes to the harness's own files: redirections, `tee`, `cp`, `mv`, `rm`, `sed -i`,
+    `git checkout -- <file>` and so on. Reading them is fine."""
+    cwd = ctx.cwd
+    for target in redirect_targets(words):
+        check_protected_write(target, cwd, ctx.unattended, ctx.asks)
+    positional = without_redirects(args)
+    if exe in WRITE_EXES:
+        targets = [a for a in positional if not a.startswith("-")]
+    elif exe in INPLACE_EXES and any(a == "--in-place" or (a.startswith("-") and not a.startswith("--") and "i" in a[1:])
+                                     or a.startswith("--in-place=") for a in positional):
+        targets = [a for a in positional if not a.startswith("-")]
+    elif exe == "git":
+        sub = next((a for a in positional if not a.startswith("-")), "")
+        targets = [a for a in positional if not a.startswith("-")][1:] if sub in GIT_WRITE_SUBS else []
+    else:
+        return
+    for t in targets:
+        for cand in {t, t.rsplit("=", 1)[-1]}:  # dd of=path
+            check_protected_write(cand, cwd, ctx.unattended, ctx.asks, deleting=exe in ("rm", "unlink"))
+
+
 def rm_rule(args: List[str]) -> None:
     short = "".join(a[1:] for a in args if a.startswith("-") and not a.startswith("--"))
     longs = [a for a in args if a.startswith("--")]
@@ -766,6 +883,8 @@ CODE_PATTERNS = [
 
 
 def code_scan(code: str) -> None:
+    if CODE_PROTECTED.search(code):
+        raise Deny("inline code touches the harness's own files (.harness/, .claude/settings*, run logs, .git/)")
     for rx, why in CODE_PATTERNS:
         if rx.search(code):
             raise Deny("inline code contains a blocked pattern (%s)" % why)
@@ -804,6 +923,8 @@ def analyze(words: List[str], cmd: Cmd, ctx: Ctx, depth: int = 0) -> None:
             raise Deny("access to .env files is not allowed")
         if path_denied(word, ctx.deny_paths):
             raise Deny("access to a protected directory is not allowed (deny_paths)")
+
+    check_bash_writes(exe, args, words, ctx)
 
     # HARNESS_UNATTENDED is the switch of unattended mode (references/unattended.md), not a secret.
     if exe == "printenv" and args != ["HARNESS_UNATTENDED"]:
@@ -852,6 +973,7 @@ def check_command(command: str, ctx: Ctx) -> None:
 
 
 FILE_TOOLS = {"Read", "Edit", "Write", "MultiEdit", "NotebookEdit", "Grep", "Glob"}
+WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 
 
 def find_config(payload: dict) -> Optional[str]:
@@ -946,6 +1068,7 @@ def decide_full(payload: dict, branch_fn: Callable[[str], Optional[str]] = real_
                 branch_prefix: Optional[str] = None) -> tuple:
     """Return ("deny", reason), ("ask", reason) or (None, None). A deny always wins over an ask."""
     ctx = None
+    file_asks: List[str] = []
     tool = payload.get("tool_name", "")
     tin = payload.get("tool_input") or {}
     cwd = payload.get("cwd") or os.getcwd()
@@ -966,10 +1089,13 @@ def decide_full(payload: dict, branch_fn: Callable[[str], Optional[str]] = real_
                     raise Deny("access to .env files is not allowed")
                 if path_denied(path if os.path.isabs(path) else os.path.join(cwd, path), deny):
                     raise Deny("access to a protected directory is not allowed (deny_paths)")
+                if tool in WRITE_TOOLS:
+                    check_protected_write(path, cwd, is_unattended(payload), file_asks)
     except Deny as d:
         return "deny", str(d)
-    if ctx is not None and ctx.asks:
-        return "ask", "; ".join(ctx.asks)
+    asks = (ctx.asks if ctx is not None else []) + file_asks
+    if asks:
+        return "ask", "; ".join(asks)
     return None, None
 
 

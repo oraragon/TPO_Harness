@@ -408,6 +408,105 @@ class TestFileTools(unittest.TestCase):
                 self.assertIsNone(decide("", F, "Read", {"file_path": path}))
 
 
+class TestProtectedWrites(unittest.TestCase):
+    """The harness's own files (run logs, .git, .harness/, .claude/settings*) are not for an agent to write."""
+
+    WT = "/work/repo/.claude/worktrees/x"
+    LOG = "/work/repo/.git/harness/x.run.jsonl"
+
+    def file_tool(self, tool, path, cwd="/work/repo", unattended=False):
+        payload = {"tool_name": tool, "tool_input": {"file_path": path}, "cwd": cwd}
+        if unattended:
+            payload["permission_mode"] = "dontAsk"
+        with mock.patch.dict(os.environ, {"HARNESS_UNATTENDED": "1" if unattended else "0"}):
+            return guard.decide_full(payload, branch_fn=lambda _c: F, protected=guard.DEFAULT_PROTECTED)
+
+    def bash(self, command, cwd="/work/repo", unattended=False):
+        payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd}
+        if unattended:
+            payload["permission_mode"] = "dontAsk"
+        with mock.patch.dict(os.environ, {"HARNESS_UNATTENDED": "1" if unattended else "0"}):
+            return guard.decide_full(payload, branch_fn=lambda _c: F, protected=guard.DEFAULT_PROTECTED,
+                                     branch_prefix="harness/", gate_check=lambda _c: (True, ""))
+
+    def test_file_tools_may_not_write_a_run_log_or_git_in_either_mode(self):
+        for tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
+            for path in (self.LOG, "/work/repo/.claude/worktrees/x.run.jsonl", ".git/harness/x.run.jsonl",
+                         "/work/repo/.git/hooks/pre-push", "/work/repo/.claude/worktrees/x/.git"):
+                for unattended in (False, True):
+                    with self.subTest(tool=tool, path=path, unattended=unattended):
+                        self.assertEqual(self.file_tool(tool, path, unattended=unattended)[0], "deny")
+
+    def test_file_tools_may_not_write_the_config_or_settings_in_a_worktree_or_unattended(self):
+        for path in ("/work/repo/.harness/config.yaml", "/work/repo/.claude/settings.json",
+                     "/work/repo/.claude/settings.local.json", "/work/repo/.claude/settings.unattended.json",
+                     self.WT + "/.harness/config.yaml", "/work/repo/.HARNESS/config.yaml"):
+            with self.subTest(path=path, where="unattended"):
+                self.assertEqual(self.file_tool("Write", path, unattended=True)[0], "deny")
+            with self.subTest(path=path, where="worktree"):
+                self.assertEqual(self.file_tool("Edit", path, cwd=self.WT)[0], "deny")
+
+    def test_a_person_in_the_main_checkout_is_asked_not_refused_for_the_config(self):
+        for path in ("/work/repo/.harness/config.yaml", ".claude/settings.json"):
+            with self.subTest(path=path):
+                self.assertEqual(self.file_tool("Write", path)[0], "ask")
+
+    def test_reading_them_and_writing_other_files_is_fine(self):
+        for tool in ("Read", "Grep", "Glob"):
+            for path in (self.LOG, "/work/repo/.harness/config.yaml", "/work/repo/.claude/settings.json"):
+                with self.subTest(tool=tool, path=path):
+                    self.assertEqual(self.file_tool(tool, path, cwd=self.WT), (None, None))
+        for path in (self.WT + "/src/a.py", "/work/repo/.claude/worktrees/x.result.json", "/work/repo/.gitignore",
+                     "/work/repo/.claude/agents/a.md", "/work/repo/docs/harness.md", "/work/repo/.github/x.yml"):
+            with self.subTest(path=path):
+                self.assertEqual(self.file_tool("Write", path, cwd=self.WT, unattended=True), (None, None))
+
+    def test_bash_writes_to_a_run_log_or_git_are_denied(self):
+        for cmd in ("echo '{}' >> .git/harness/x.run.jsonl", "echo x > %s" % self.LOG,
+                    "printf x | tee -a .git/harness/x.run.jsonl", "cp /tmp/f .git/harness/x.run.jsonl",
+                    "mv /tmp/f .claude/worktrees/x.run.jsonl", "sed -i 's/1/0/' .git/harness/x.run.jsonl",
+                    "sed -i.bak s/1/0/ .git/harness/x.run.jsonl", "perl -pi -e 's/1/0/' .git/harness/x.run.jsonl",
+                    "dd if=/tmp/f of=.git/harness/x.run.jsonl", "truncate -s 0 .git/harness/x.run.jsonl",
+                    "touch .git/hooks/pre-push", "chmod +x .git/hooks/pre-push", "ln -s /tmp/f .git/hooks/x",
+                    ">.git/harness/x.run.jsonl true", "git checkout -- .git/harness/x.run.jsonl",
+                    "bash -c 'echo x >> .git/harness/x.run.jsonl'", "cd .git/harness && echo x >> x.run.jsonl",
+                    "python3 -c \"open('.git/harness/x.run.jsonl','a').write('x')\"",
+                    "node -e \"require('fs').appendFileSync('x.run.jsonl','x')\"",
+                    "echo hi | tee .claude/worktrees/foo.run.jsonl"):
+            for unattended in (False, True):
+                with self.subTest(cmd=cmd, unattended=unattended):
+                    self.assertEqual(self.bash(cmd, unattended=unattended)[0], "deny")
+
+    def test_bash_writes_to_the_config_are_refused_to_agents_and_asked_of_a_person(self):
+        for cmd in ("echo 'guard:' >> .harness/config.yaml", "sed -i '' 's/a/b/' .harness/config.yaml",
+                    "cp /tmp/c .claude/settings.json", "tee .claude/settings.local.json", "rm .harness/config.yaml",
+                    "mv .harness/config.yaml /tmp/c", "git checkout -- .harness/config.yaml",
+                    "python3 -c \"open('.harness/config.yaml','w').write('')\""):
+            with self.subTest(cmd=cmd, who="unattended"):
+                self.assertEqual(self.bash(cmd, unattended=True)[0], "deny")
+            with self.subTest(cmd=cmd, who="worktree"):
+                self.assertEqual(self.bash(cmd, cwd=self.WT)[0], "deny")
+        for cmd in ("echo 'guard:' >> .harness/config.yaml", "cp /tmp/c .claude/settings.json"):
+            with self.subTest(cmd=cmd, who="person"):
+                self.assertEqual(self.bash(cmd)[0], "ask")
+
+    def test_bash_reading_them_is_fine(self):
+        for cmd in ("cat .harness/config.yaml", "grep gates .harness/config.yaml", "git diff -- .harness/config.yaml",
+                    "git add .harness/config.yaml .claude/settings.json", "git log -- .claude/settings.json",
+                    "git show HEAD:.harness/config.yaml", "ls .git/harness", "tail -5 .git/harness/x.run.jsonl",
+                    "python3 scripts/runlog.py summary .git/harness/x.run.jsonl", "cat .claude/settings.json > /tmp/s",
+                    "git status", "git checkout -b harness/x", "git stash", "echo ok > .claude/worktrees/x.plan.md"):
+            for unattended in (False, True):
+                with self.subTest(cmd=cmd, unattended=unattended):
+                    self.assertEqual(self.bash(cmd, cwd=self.WT, unattended=unattended)[0], None)
+
+    def test_a_person_may_delete_a_run_log_after_confirming(self):
+        self.assertEqual(self.bash("rm .git/harness/x.run.jsonl")[0], "ask")
+        self.assertEqual(self.bash("rm .git/harness/x.run.jsonl", unattended=True)[0], "deny")
+        self.assertEqual(self.bash("rm .git/harness/x.run.jsonl", cwd=self.WT)[0], "deny")
+        self.assertEqual(self.bash("rm -r .git")[0], "deny")
+
+
 class TestEndToEnd(unittest.TestCase):
     """Run the real script as Claude Code would, via stdin/stdout."""
 

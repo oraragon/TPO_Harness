@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
@@ -90,12 +91,14 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(runlog.config_gates(p.cfg),
                          {"test": "make test", "lint": "make lint", "build": "make build"})
         self.assertEqual(runlog.config_value(p.cfg, "base_branch"), "main")
-        self.assertTrue(runlog.require_gates(p.cfg))
 
-    def test_require_gates_off(self):
-        p = Project(CONFIG + "  require_gates: false\n")
-        self.addCleanup(p.close)
-        self.assertFalse(runlog.require_gates(p.cfg))
+    def test_the_gate_check_is_switched_off_only_from_the_environment(self):
+        for value in ("false", "0", "off", "no"):
+            with mock.patch.dict(os.environ, {"HARNESS_REQUIRE_GATES": value}):
+                self.assertTrue(runlog.gates_switched_off(False), value)
+                self.assertFalse(runlog.gates_switched_off(True), "never for an unattended run")
+        with mock.patch.dict(os.environ, {"HARNESS_REQUIRE_GATES": "true"}):
+            self.assertFalse(runlog.gates_switched_off(False))
 
     def test_commented_gate_is_ignored(self):
         p = Project(CONFIG.replace("  build:", "  # build:"))
@@ -112,11 +115,16 @@ class TestClassify(unittest.TestCase):
     def test_gate_call_forms(self):
         self.assertEqual(self.kinds(GATE_CALL % "make test"), [("gate", "test")])
         self.assertEqual(self.kinds("make lint"), [("gate", "lint")])
-        self.assertEqual(self.kinds("cd backend && make test"), [("gate", "test")])
+        self.assertEqual(self.kinds("make lint > /tmp/o 2>&1"), [("gate", "lint")])
 
-    def test_not_a_gate(self):
-        for c in ('echo "make test"', "make test-all", "make testing", "grep 'make test' README.md",
-                  "make build", "make test --dry-run"):
+    def test_a_gate_inside_anything_else_is_not_a_gate_run(self):
+        # Each of these can exit 0 while the gate fails, or does not run the gate at all.
+        for c in ("make test || true", "make test | tail -1", "make test || echo 'exit 0'", "make test && echo done",
+                  "make test; true", "make test &", "(make test)", "cd backend && make test",
+                  "echo $(make test)", "echo `make test`", "make test\nmake lint",
+                  "out=$(make test 2>&1); code=$?; echo \"$out\" | tail -n 15; echo \"exit 0\"",
+                  "out=$(make test 2>&1) || true; code=$?; echo \"$out\" | tail -n 15; echo \"exit $code\"",
+                  "out=$(make deploy 2>&1); code=$?; echo \"$out\" | tail -n 15; echo \"exit $code\""):
             self.assertEqual(self.kinds(c), [], c)
 
     def test_git_and_gh(self):
@@ -129,7 +137,10 @@ class TestClassify(unittest.TestCase):
 
     def test_exit_code_sources(self):
         self.assertEqual(runlog.exit_code({"hook_event_name": "PostToolUse",
-                                           "tool_response": {"stdout": "x\nexit 2\n"}}), (2, "echoed"))
+                                           "tool_response": {"stdout": "x\nexit 2\n"}}, trust_echo=True), (2, "echoed"))
+        # Output is believed only for the skills' wrapper: anything else may print `exit 0` itself.
+        self.assertEqual(runlog.exit_code({"hook_event_name": "PostToolUse",
+                                           "tool_response": {"stdout": "x\nexit 2\n"}}), (0, "tool"))
         self.assertEqual(runlog.exit_code({"hook_event_name": "PostToolUse",
                                            "tool_response": {"stdout": "all fine\n"}}), (0, "tool"))
         self.assertEqual(runlog.exit_code({"hook_event_name": "PostToolUseFailure",
@@ -149,7 +160,26 @@ class TestHandle(unittest.TestCase):
         self.assertEqual((rec["kind"], rec["gate"], rec["exit"], rec["exit_source"]), ("gate", "test", 0, "echoed"))
         self.assertEqual(rec["branch"], "feat/foo")
         self.assertTrue(rec["head"])
+        self.assertEqual(rec["tree"], runlog.fingerprint(self.p.wt))
         self.assertNotIn("stdout", rec)
+
+    def test_the_log_is_inside_git_not_inside_the_worktrees_folder(self):
+        self.p.gate(GATE_CALL % "make test", "exit 0\n")
+        path = runlog.log_file(self.p.root, "foo")
+        self.assertEqual(path, os.path.join(self.p.root, ".git", "harness", "foo.run.jsonl"))
+        self.assertTrue(os.path.isfile(path))
+        self.assertFalse(os.path.exists(os.path.join(self.p.root, ".claude", "worktrees", "foo.run.jsonl")))
+
+    def test_a_chained_or_piped_gate_leaves_no_record(self):
+        self.p.gate("make test || true", "FAILED\n")
+        self.p.gate("make test | tail -1", "FAILED\n")
+        self.p.gate("make test || echo 'exit 0'", "FAILED\nexit 0\n")
+        self.assertEqual(self.p.records(), [])
+
+    def test_an_echoed_exit_is_not_believed_for_a_plain_gate(self):
+        self.p.gate("make test", "FAILED\nexit 1\n")
+        (rec,) = self.p.records()
+        self.assertEqual((rec["exit"], rec["exit_source"]), (0, "tool"))  # the tool said success
 
     def test_failing_gate_records_the_code(self):
         self.p.gate(GATE_CALL % "make lint", "E1\nexit 1\n")
@@ -234,36 +264,103 @@ class TestEvidence(unittest.TestCase):
         self.p.pass_all()
         self.assertTrue(self.status()[0])
 
+    def edit(self, text="changed\n", name="b.txt"):
+        with open(os.path.join(self.p.wt, name), "w") as fh:
+            fh.write(text)
+
     def test_edit_after_the_gates_makes_them_stale(self):
         self.p.pass_all()
-        path = os.path.join(self.p.wt, "b.txt")
-        later = time.time() + 30
-        os.utime(path, (later, later))
+        self.edit()
         ok, why = self.status()
         self.assertFalse(ok)
         self.assertIn("changed after", why)
-        self.assertIn("b.txt", why)
 
-    def test_unrelated_file_does_not_make_them_stale(self):
+    def test_every_kind_of_change_makes_them_stale(self):
         self.p.pass_all()
-        junk = os.path.join(self.p.wt, "untracked.log")
-        with open(junk, "w") as fh:
-            fh.write("x")
-        later = time.time() + 30
-        os.utime(junk, (later, later))
+        self.edit("new file\n", "new.txt")               # untracked
+        self.assertFalse(self.status()[0])
+        os.remove(os.path.join(self.p.wt, "new.txt"))
+        self.assertTrue(self.status()[0])                 # back to what the gates saw
+        os.remove(os.path.join(self.p.wt, "b.txt"))      # tracked, deleted
+        self.assertFalse(self.status()[0])
+
+    def test_a_commit_that_changes_nothing_keeps_the_evidence(self):
+        self.p.pass_all()
+        run(self.p.wt, "commit", "-q", "--allow-empty", "-m", "empty")
         self.assertTrue(self.status()[0])
 
-    def test_missing_base_ref_is_refused(self):
+    def test_file_times_do_not_matter(self):
         self.p.pass_all()
-        run(self.p.root, "update-ref", "-d", "refs/remotes/origin/main")
+        path = os.path.join(self.p.wt, "b.txt")
+        self.edit()
+        old = time.time() - 7200
+        os.utime(path, (old, old))                        # an edit made to look old
+        self.assertFalse(self.status()[0])
+        self.edit("b\n")
+        later = time.time() + 30
+        os.utime(path, (later, later))                    # no edit made to look new
+        self.assertTrue(self.status()[0])
+
+    def test_a_record_without_a_fingerprint_is_stale(self):
+        self.p.pass_all()
+        path = runlog.log_file(self.p.root, "foo")
+        with open(path) as fh:
+            lines = [json.loads(x) for x in fh]
+        with open(path, "w") as fh:
+            for rec in lines:
+                rec.pop("tree")
+                fh.write(json.dumps(rec) + "\n")
+        self.assertFalse(self.status()[0])
+
+    def test_a_forged_log_line_is_not_a_run(self):
+        # Even a line written by hand into the log needs the files' fingerprint to match.
+        path = runlog.log_file(self.p.root, "foo")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as fh:
+            for g in ("test", "lint", "build"):
+                fh.write(json.dumps({"kind": "gate", "gate": g, "exit": 0, "epoch": time.time() + 99}) + "\n")
+        self.assertFalse(self.status()[0])
+
+    def test_a_full_log_refuses_instead_of_skipping(self):
+        self.p.pass_all()
+        path = runlog.log_file(self.p.root, "foo")
+        with open(path, "a") as fh:
+            fh.write(" " * (runlog.HARD_MAX_BYTES + 1))
         ok, why = self.status()
         self.assertFalse(ok)
-        self.assertIn("origin/main", why)
+        self.assertIn("full", why)
 
-    def test_switched_off_in_config(self):
+    def test_refusals_stop_first_when_the_log_grows(self):
+        path = runlog.log_file(self.p.root, "foo")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a") as fh:
+            fh.write(" " * (runlog.MAX_BYTES + 1))
+        payload = {"tool_name": "Bash", "cwd": self.p.wt, "tool_input": {"command": "rm -rf /"}}
+        runlog.log_decision(payload, "deny", "x")
+        self.assertEqual(self.p.records(), [])           # trail dropped
+        self.p.pass_all()
+        self.assertEqual(len(self.p.records()), 3)       # evidence kept
+        self.assertTrue(self.status()[0])
+
+    def test_the_base_ref_is_not_needed(self):
+        self.p.pass_all()
+        run(self.p.root, "update-ref", "-d", "refs/remotes/origin/main")
+        self.assertTrue(self.status()[0])
+
+    def test_the_config_key_does_not_switch_the_check_off(self):
         p = Project(CONFIG + "  require_gates: false\n")
         self.addCleanup(p.close)
-        self.assertEqual(runlog.gates_status(p.wt, p.cfg), (True, ""))
+        self.assertFalse(runlog.gates_status(p.wt, p.cfg)[0])
+
+    def test_the_environment_switches_it_off_for_a_person_not_an_unattended_run(self):
+        with mock.patch.dict(os.environ, {"HARNESS_REQUIRE_GATES": "false"}):
+            self.assertEqual(runlog.gates_status(self.p.wt, self.p.cfg), (True, ""))
+            self.assertFalse(runlog.gates_status(self.p.wt, self.p.cfg, unattended=True)[0])
+
+    def test_an_unreadable_config_refuses(self):
+        ok, why = runlog.gates_status(self.p.wt, os.path.join(self.p.root, "nope.yaml"))
+        self.assertFalse(ok)
+        self.assertIn("cannot be read", why)
 
     def test_a_missing_worktree_directory_is_named(self):
         ghost = os.path.join(self.p.wt, ".claude", "worktrees", "foo")
@@ -274,10 +371,13 @@ class TestEvidence(unittest.TestCase):
     def test_main_checkout_is_not_checked(self):
         self.assertEqual(runlog.gates_status(self.p.root, self.p.cfg), (True, ""))
 
-    def test_project_without_gates_is_not_checked(self):
+    def test_a_config_without_gates_refuses_in_a_worktree(self):
         p = Project("version: 1\nproject:\n  language: en\ngit:\n  base_branch: main\n")
         self.addCleanup(p.close)
-        self.assertEqual(runlog.gates_status(p.wt, p.cfg), (True, ""))
+        ok, why = runlog.gates_status(p.wt, p.cfg)
+        self.assertFalse(ok)
+        self.assertIn("no `gates:` block", why)
+        self.assertEqual(runlog.gates_status(p.root, p.cfg), (True, ""))  # the main checkout is not checked
 
 
 class TestVerify(unittest.TestCase):
@@ -321,13 +421,13 @@ class TestVerify(unittest.TestCase):
 
     def test_an_edit_after_the_run_is_named(self):
         self.p.pass_all()
-        later = time.time() + 30
-        os.utime(os.path.join(self.p.wt, "b.txt"), (later, later))
+        with open(os.path.join(self.p.wt, "b.txt"), "w") as fh:
+            fh.write("changed\n")
         self.result()
         code, lines = runlog.verify(self.p.root, "foo")
         self.assertEqual(code, 1)
         self.assertEqual(len(lines), 3)
-        self.assertIn("b.txt changed after", lines[0])
+        self.assertIn("changed after", lines[0])
 
     def test_a_gate_the_config_lacks_cannot_have_passed(self):
         self.p.pass_all()
