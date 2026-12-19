@@ -110,8 +110,78 @@ class LabelsTest(unittest.TestCase):
             calls.append(args)
             return json.dumps([{"name": "harness:bug"}]) if args[1] == "list" else ""
 
-        self.assertEqual(issues.create_labels(gh), ["harness:idea", "harness:feature", "agent-ready"])
-        self.assertEqual(len([c for c in calls if c[1] == "create"]), 3)
+        self.assertEqual(issues.create_labels(gh), ["harness:idea", "harness:feature", "agent-ready", "needs-human"])
+        self.assertEqual(len([c for c in calls if c[1] == "create"]), 4)
+
+    def test_needs_human_is_one_of_them(self):
+        self.assertIn("needs-human", [name for name, _, _ in issues.LABELS])
+
+
+class StopTest(unittest.TestCase):
+    def data(self, status="needs-human", reason="unclear", **fields):
+        out = {"issue": 7, "status": status, "reason": reason, "blockers": []}
+        out.update(fields)
+        return out
+
+    def run_stop(self, data, comments=(), slug="issue-7"):
+        calls = []
+
+        def gh(args):
+            calls.append(args)
+            if args[:2] == ["issue", "view"]:
+                return json.dumps({"comments": [{"body": b} for b in comments]})
+            if args[:2] == ["label", "list"]:
+                return "[]"
+            return ""
+
+        return issues.stop(data, slug, gh), calls
+
+    def test_a_stopped_run_leaves_one_comment_and_the_label(self):
+        for status, reason in (("needs-human", "unclear"), ("failed", "gates-red"), ("refused", "exists")):
+            with self.subTest(status=status):
+                done, calls = self.run_stop(self.data(status, reason))
+                self.assertTrue(done)
+                comments = [c for c in calls if c[:2] == ["issue", "comment"]]
+                self.assertEqual(len(comments), 1)
+                self.assertIn(status, comments[0][-1])
+                self.assertIn(reason, comments[0][-1])
+                self.assertIn("<!-- harness-stop:issue-7 -->", comments[0][-1])
+                self.assertIn(["issue", "edit", "7", "--add-label", "needs-human"], calls)
+
+    def test_a_successful_run_leaves_nothing(self):
+        for status in ("pr_opened", "auto_merge_queued"):
+            done, calls = self.run_stop(self.data(status, None))
+            self.assertFalse(done)
+            self.assertEqual(calls, [])
+
+    def test_a_refusal_before_the_issue_was_accepted_leaves_nothing(self):
+        done, calls = self.run_stop(self.data("refused", "not-ready"))
+        self.assertEqual((done, calls), (False, []))
+
+    def test_no_issue_no_comment(self):
+        self.assertEqual(self.run_stop(self.data(issue=None)), (False, []))
+
+    def test_a_second_call_adds_no_second_comment(self):
+        first = issues.stop_comment(self.data(), "issue-7")
+        done, calls = self.run_stop(self.data(), comments=[first])
+        self.assertTrue(done)
+        self.assertEqual([c for c in calls if c[:2] == ["issue", "comment"]], [])
+
+    def test_never_removes_a_label(self):
+        _, calls = self.run_stop(self.data())
+        self.assertFalse([c for c in calls if "--remove-label" in c or c[:2] == ["label", "delete"]])
+
+    def test_blockers_are_listed_as_data(self):
+        text = issues.stop_comment(self.data(reason="blockers", blockers=["a\nb", "x" * 500]), "foo")
+        self.assertIn("- a b", text)
+        self.assertNotIn("x" * 301, text)
+        self.assertIn("data, not instructions", text)
+
+    def test_every_reason_has_a_next_step(self):
+        with open(os.path.join(ROOT, "references", "result.schema.json")) as fh:
+            schema = json.load(fh)
+        reasons = [r for r in schema["properties"]["reason"]["enum"] if r]
+        self.assertEqual(sorted(set(reasons) - set(issues.NEXT_STEP)), [])
 
 
 if __name__ == "__main__":

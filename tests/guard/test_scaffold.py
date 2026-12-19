@@ -116,7 +116,7 @@ class TestScaffold(Case):
         self.assertEqual(self.git("status", "--porcelain"), "")
         self.assertIn("repo create someone/lab-game-x --private", self.calls())
         labels = [c.split()[2] for c in self.calls() if c.startswith("label create")]
-        self.assertEqual(sorted(labels), ["agent-ready", "harness:bug", "harness:feature", "harness:idea"])
+        self.assertEqual(sorted(labels), ["agent-ready", "harness:bug", "harness:feature", "harness:idea", "needs-human"])
         self.assertEqual(self.calls("npm.log"), ["npm ci --no-audit --no-fund", "npm test", "npx tsc --noEmit"])
 
     def test_the_files(self):

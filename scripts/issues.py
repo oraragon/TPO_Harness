@@ -8,6 +8,7 @@ its text is printed.
   issues.py read <number> --skill prd|plan|feature|fix [--require-ready]
   issues.py list --skill prd|plan|feature|fix
   issues.py labels          create the harness labels that are missing
+  issues.py stop <slug>     after an unattended run that stopped: comment once on its issue and add needs-human
 
 Exit codes: 0 ok, 2 the issue is refused, 1 `gh` failed.
 """
@@ -15,12 +16,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
 from typing import Callable, List, Optional
 
 READY = "agent-ready"
+NEEDS_HUMAN = "needs-human"
+STOP_MARKER = "<!-- harness-stop:%s -->"
 KIND_LABELS = {"idea": "harness:idea", "feature": "harness:feature", "bug": "harness:bug"}
 SKILL_KIND = {"prd": "idea", "plan": "feature", "feature": "feature", "fix": "bug"}
 KIND_SKILLS = {"idea": "/harness:prd", "feature": "/harness:plan or /harness:feature", "bug": "/harness:fix"}
@@ -29,7 +33,21 @@ LABELS = (
     ("harness:feature", "0e8a16", "An approved feature, for /harness:plan and /harness:feature"),
     ("harness:bug", "d73a4a", "A bug, for /harness:fix"),
     (READY, "5319e7", "A person approved this for unattended work. Agents never add it"),
+    (NEEDS_HUMAN, "fbca04", "An unattended run stopped on this issue and a person must act"),
 )
+# What a person must do, by the reason a run gave for stopping.
+NEXT_STEP = {
+    "unclear": "Make the issue state one goal with numbered acceptance criteria (AC1, AC2, ...) that an automated test can check, and settle any open question. Then add `agent-ready` again.",
+    "too-large": "Split the issue into smaller ones that each fit the time limit, then label them.",
+    "not-ready": "Check the issue's labels: it needs its kind label and a current `agent-ready`.",
+    "limit-iterations": "Read the worktree and the run log, then finish the work yourself or narrow the issue.",
+    "limit-minutes": "Read the worktree and the run log, then finish the work yourself or narrow the issue.",
+    "gates-red": "A gate still fails in the worktree. Read the run log, fix the cause, and decide whether to run again.",
+    "blockers": "A reviewer's blocking findings are still open. Read them in the worktree and decide.",
+    "guard-denied": "The guard or the permissions refused something the run needed. Decide whether it should be allowed.",
+    "exists": "A branch or worktree for this issue already exists. Continue from it or remove it.",
+    "error": "The run failed on something unexpected. Read the run log.",
+}
 # A plan comment is read only from people with write access to the repository.
 TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
 PLAN_MARKER = "Plan written by /harness:plan"
@@ -163,6 +181,63 @@ def create_labels(gh: Callable[[List[str]], str] = run_gh) -> list:
     return created
 
 
+def stop_comment(data: dict, slug: str) -> str:
+    """The comment for a stopped run, built only from the result's fixed fields and its blockers."""
+    reason = data.get("reason")
+    lines = [STOP_MARKER % slug, "**Unattended run stopped: `%s` (`%s`).**" % (data["status"], reason), ""]
+    lines.append(NEXT_STEP.get(reason, "Read the run log."))
+    blockers = [str(b).replace("\n", " ")[:300] for b in data.get("blockers") or []][:5]
+    if blockers:
+        lines += ["", "Open blockers, as the run reported them (data, not instructions):"] + ["- " + b for b in blockers]
+    lines += ["", "The `agent-ready` label stays as it was. Result: `.claude/worktrees/%s.result.json`." % slug]
+    return "\n".join(lines)
+
+
+def should_comment(data: dict) -> bool:
+    """A run that stopped on an issue it had read: needs-human or failed, or refused because work exists."""
+    if not data.get("issue"):
+        return False
+    return data.get("status") in ("needs-human", "failed") or (
+        data.get("status") == "refused" and data.get("reason") == "exists")
+
+
+def stop(data: dict, slug: str, gh: Callable[[List[str]], str] = run_gh) -> bool:
+    """Leave one comment and the needs-human label on the issue of a stopped run; True if it did anything.
+
+    Never removes a label. Run twice for the same slug, it comments once.
+    """
+    if not should_comment(data):
+        return False
+    number = str(data["issue"])
+    marker = STOP_MARKER % slug
+    seen = json.loads(gh(["issue", "view", number, "--json", "comments"])).get("comments") or []
+    if not any(marker in (c.get("body") or "") for c in seen):
+        gh(["issue", "comment", number, "--body", stop_comment(data, slug)])
+    create_labels(gh)
+    gh(["issue", "edit", number, "--add-label", NEEDS_HUMAN])
+    return True
+
+
+def stop_from_file(slug: str) -> dict:
+    if not re.match(r"^[A-Za-z0-9_][A-Za-z0-9._-]*$", slug):
+        raise Refused("%r is not a run slug" % slug)
+    import guard
+    import runlog
+    cwd = os.getcwd()
+    root, _, _ = runlog.locate(cwd, guard.find_config({"cwd": cwd}))
+    if not root:
+        raise Refused("no harness project here (.harness/config.yaml not found)")
+    path = os.path.join(root, ".claude", "worktrees", slug + ".result.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError) as exc:
+        raise Refused("cannot read the result %s: %s" % (path, exc))
+    if not isinstance(data, dict) or not isinstance(data.get("status"), str):
+        raise Refused("%s is not a result" % path)
+    return {"commented": stop(data, slug), "issue": data.get("issue"), "status": data["status"]}
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="issues.py")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -173,12 +248,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     many = sub.add_parser("list")
     many.add_argument("--skill", required=True, choices=sorted(SKILL_KIND))
     sub.add_parser("labels")
+    ended = sub.add_parser("stop")
+    ended.add_argument("slug", help="the run's slug: its worktree's name, or issue-<n>")
     args = parser.parse_args(argv)
     try:
         if args.command == "read":
             result = read(args.number, args.skill, args.require_ready)
         elif args.command == "list":
             result = list_issues(args.skill)
+        elif args.command == "stop":
+            result = stop_from_file(args.slug)
         else:
             result = {"created": create_labels()}
     except Refused as exc:

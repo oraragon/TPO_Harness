@@ -44,11 +44,11 @@ def git(cwd, *args):
                             GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t"))
 
 
-def script(name, stdin=None, args=(), env=None):
+def script(name, stdin=None, args=(), env=None, cwd=None):
     base = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_PROJECT_DIR", "HARNESS_GUARD_FORCE")}
     base.update(env or {})
     return subprocess.run([sys.executable, os.path.join(SCRIPTS, name)] + list(args), input=stdin,
-                          capture_output=True, text=True, env=base, timeout=60)
+                          capture_output=True, text=True, env=base, timeout=60, cwd=cwd)
 
 
 CONFIG = """version: 1
@@ -437,6 +437,83 @@ def unattended_feature_stops_without_publishing(p):
         ("test", "lint", "build", "typecheck"), "passed"), **where)
     check(write_result(p.wt, claimed)[0] == 2, "a PR with open blockers is not a success")
     check(os.path.isdir(p.wt), "the worktree must stay")
+
+
+@scenario
+@with_project
+def verify_trusts_the_run_log_not_the_result(p):
+    """runlog.py verify as a command: a claimed pass the log does not show is named; no result is exit 2."""
+    def verify(cwd):
+        return script("runlog.py", args=("verify", "foo"), env={"CLAUDE_PROJECT_DIR": ""}, cwd=cwd)
+    check(verify(p.wt).returncode == 2, "without a result file it must exit 2")
+    result = result_of("pr_opened", None, pr_url="u", branch="feat/foo", worktree=".claude/worktrees/foo",
+                       gates={"test": "passed", "lint": "not configured", "build": "not configured",
+                              "typecheck": "not configured"})
+    check(write_result(p.wt, result)[0] == 0, "a well-formed result must be written")
+    done = verify(p.wt)
+    check(done.returncode == 2, "a claimed pass with no run log must exit 2: %r" % done.stderr)
+    p.gate_ran(1)
+    done = verify(p.wt)
+    check(done.returncode == 1 and "gate test" in done.stderr, "a failed run must be named: %r" % done.stderr)
+    p.gate_ran(0)
+    done = verify(p.wt)
+    check(done.returncode == 0, "matching claims must exit 0: %r" % done.stderr)
+    later = time.time() + 30
+    os.utime(os.path.join(p.wt, "b.txt"), (later, later))
+    done = verify(p.wt)
+    check(done.returncode == 1 and "gate test" in done.stderr, "an edit after the run must be named: %r" % done.stderr)
+
+
+# A fake `gh` that records each call as one JSON line in FAKE_GH_LOG and answers the few it needs.
+RECORDING_GH = """#!%s
+import json, os, sys
+with open(os.environ["FAKE_GH_LOG"], "a") as fh:
+    fh.write(json.dumps(sys.argv[1:]) + "\\n")
+if sys.argv[1:3] == ["issue", "view"]:
+    seen = [json.loads(l) for l in open(os.environ["FAKE_GH_LOG"])]
+    posted = [c[-1] for c in seen if c[:2] == ["issue", "comment"]]
+    print(json.dumps({"comments": [{"body": b} for b in posted]}))
+elif sys.argv[1:3] == ["label", "list"]:
+    print("[]")
+"""
+
+
+def stop_cli(cwd, slug):
+    """Run `issues.py stop` with the recording gh; return (process, the gh calls it made)."""
+    with tempfile.TemporaryDirectory() as d:
+        gh = os.path.join(d, "gh")
+        with open(gh, "w") as fh:
+            fh.write(RECORDING_GH % sys.executable)
+        os.chmod(gh, 0o755)
+        log = os.path.join(d, "calls.jsonl")
+        open(log, "w").close()
+        done = script("issues.py", args=("stop", slug), cwd=cwd, env={
+            "PATH": d + os.pathsep + os.environ.get("PATH", ""), "FAKE_GH_LOG": log, "CLAUDE_PROJECT_DIR": ""})
+        with open(log) as fh:
+            return done, [json.loads(line) for line in fh]
+
+
+@scenario
+@with_project
+def a_stopped_run_leaves_one_comment_and_the_needs_human_label(p):
+    """issues.py stop with a fake gh: a stop leaves one comment and the label, a success touches nothing."""
+    where = {"branch": "feat/foo", "worktree": ".claude/worktrees/foo"}
+    check(write_result(p.wt, result_of("needs-human", "limit-minutes", **where))[0] == 0, "result not written")
+    done, calls = stop_cli(p.wt, "foo")
+    check(done.returncode == 0, "stop failed: %s" % done.stderr)
+    comments = [c for c in calls if c[:2] == ["issue", "comment"]]
+    check(len(comments) == 1 and comments[0][2] == "7", "one comment on issue 7 expected: %r" % calls)
+    check("needs-human" in comments[0][-1] and "limit-minutes" in comments[0][-1], "the comment lacks the status")
+    check(any(c[:3] == ["label", "create", "needs-human"] for c in calls), "the label must be created")
+    check(["issue", "edit", "7", "--add-label", "needs-human"] in calls, "the label must be added")
+    check(not any("--remove-label" in c for c in calls), "agent-ready must stay")
+    check(comments[0][-1].startswith("<!-- harness-stop:foo -->"), "the comment must carry its marker")
+    code, _ = write_result(p.wt, result_of("pr_opened", None, pr_url="u", branch="feat/foo", worktree=".claude/worktrees/foo",
+                                           gates={"test": "passed", "lint": "not configured",
+                                                  "build": "not configured", "typecheck": "not configured"}))
+    check(code == 0, "result not written")
+    done, calls = stop_cli(p.wt, "foo")
+    check(done.returncode == 0 and calls == [], "a successful run must leave neither comment nor label: %r" % calls)
 
 
 @scenario

@@ -293,6 +293,7 @@ A label says what each issue is, and each skill reads only its own. A script (`s
 | `harness:feature` | `/harness:prd` after your approval, or you | `/harness:plan`, `/harness:feature` |
 | `harness:bug` | you | `/harness:fix` |
 | `agent-ready` | **only you** | Nothing yet; reserved for unattended runs |
+| `needs-human` | an unattended run that stopped | You: the run's comment says why and what to do. The run never removes `agent-ready` |
 
 - An issue needs exactly one of the three `harness:` labels.
 - The guard refuses to let an agent add `agent-ready`. The label stops counting if the issue's title or text changes after you add it.
@@ -303,7 +304,7 @@ A label says what each issue is, and each skill reads only its own. A script (`s
 
 **Early:** only `/harness:feature` runs unattended, and it has been tried only on a throwaway project with a stand-in for GitHub.
 
-From a feature issue that is labelled `agent-ready` and has numbered acceptance criteria (`AC1`, …) it posts its plan on the issue, builds, reviews, runs the gates and opens a pull request, without asking anything. It stops, publishes nothing and says why when the issue is not ready or not clear, when the work does not fit the limits, or when gates or reviewers still object. It creates no issues and never merges.
+From a feature issue that is labelled `agent-ready` and has numbered acceptance criteria (`AC1`, …) it posts its plan on the issue, builds, reviews, runs the gates and opens a pull request, without asking anything. It stops, publishes nothing and says why when the issue is not ready or not clear, when the work does not fit the limits, or when gates or reviewers still object. It creates no issues and never merges. When it stops on an issue it leaves one comment there (status, reason, what to do) and the `needs-human` label.
 
 The permissions for it: `/harness:init --headless-profile` writes `.claude/settings.unattended.json` ([template](templates/settings.unattended.json)), and a run is started like this:
 
@@ -321,6 +322,7 @@ HARNESS_UNATTENDED=1 claude -p "/harness:feature --unattended 12" \
 - A `--settings` file is added to the project's settings, and an `ask` rule wins over an `allow` rule. `init` therefore removes `Bash(git push *)` from the `ask` list of a project that gets the profile, and the guard asks before each push instead. In a session without the plugin, such a project no longer asks.
 - With `HARNESS_UNATTENDED=1` and `--permission-mode dontAsk` the guard does not ask: it allows `git push -u origin <branch_prefix>…` and refuses every other push. Gate evidence, protected branches and the rest still apply.
 - Every run will end with a result a program can read: `.claude/worktrees/<slug>.result.json`, also printed between `<!-- harness-result -->` markers ([schema](references/result.schema.json)). Interactive runs write none.
+- A caller does not have to trust the result's `gates`: `python3 scripts/runlog.py verify <slug>`, run from the project, checks every gate claimed as `passed` against the run log, and that a successful result names every configured gate (exit 0 the claims match, 1 one does not and is named, 2 a file is missing).
 - The profile is per machine (it holds the plugin's path) and is not committed. It has been tried on a throwaway project, not on a real one.
 
 ## Project configuration
