@@ -408,6 +408,79 @@ class TestFileTools(unittest.TestCase):
                 self.assertIsNone(decide("", F, "Read", {"file_path": path}))
 
 
+# A denied command wrapped in shell structure is still that command (audit 2026-12-19, H-21, H-22).
+WRAPPED_PAYLOADS = [
+    ("if true; then git push origin main; fi", "protected branch"),
+    ("{ git push origin main; }", "protected branch"),
+    ("! gh pr merge 1", "merging"),
+    ("while false; do rm -rf /; done", "rm -rf"),
+    ("if true; then printenv; fi", "environment"),
+    ("2>/dev/null git push --force origin feat/z", "force"),
+    ("</dev/null rm -rf /", "rm -rf"),
+    ("2>/dev/null git push origin main", "protected branch"),
+    ("until false; do gh pr merge 3; done", "merging"),
+    ("for i in 1 2; do git push origin main; done", "protected branch"),
+    ("case x in x) git push origin main;; esac", "protected branch"),
+    ("function f { git push origin main; }; f", "protected branch"),
+    ("f() { git push origin main; }", "protected branch"),
+    ("if true\nthen\n  git push origin main\nfi", "protected branch"),
+    ("time { git push origin main; }", "protected branch"),
+    ("coproc git push origin main", "protected branch"),
+    ("env 2>/dev/null git push origin main", "protected branch"),
+    ("2>&1 >/dev/null git push -f origin feat/z", "force"),
+    ("if git push origin main; then echo ok; fi", "protected branch"),
+    ("echo a && { git push origin main; }", "protected branch"),
+    ("</dev/null bash", "stdin"),
+    ("<x sqlite3 db", "stdin"),
+    ("2>/dev/null cat .env", ".env"),
+    ("< .env cat", ".env"),
+]
+
+
+class TestShellStructure(unittest.TestCase):
+    def test_wrapped_denials_keep_their_reason_in_both_modes(self):
+        for cmd, why in WRAPPED_PAYLOADS:
+            for unattended in (False, True):
+                with self.subTest(cmd=cmd, unattended=unattended):
+                    payload = {"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": "/work/repo"}
+                    if unattended:
+                        payload["permission_mode"] = "dontAsk"
+                    with mock.patch.dict(os.environ, {"HARNESS_UNATTENDED": "1" if unattended else "0"}):
+                        kind, reason = guard.decide_full(payload, branch_fn=lambda _c: F, protected=guard.DEFAULT_PROTECTED,
+                                                         branch_prefix="harness/", gate_check=lambda _c: (True, ""))
+                    self.assertEqual(kind, "deny")
+                    if not unattended:
+                        self.assertIn(why.lower(), reason.lower())
+
+    def test_keywords_are_only_keywords_in_command_position(self):
+        for cmd in ("echo if then fi done", "git commit -m 'fix: if x then y'", "grep -rn while src", "echo {}",
+                    "echo a ! b", 'echo "if" { }', "make test if=1", "find . -name x -exec echo {} +"):
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(decide(cmd, F), cmd)
+
+    def test_a_quoted_keyword_is_a_command_name_not_a_keyword(self):
+        self.assertEqual([c.words for c in guard.parse('"if" x')], [["if", "x"]])
+        self.assertEqual([c.words for c in guard.parse("\\{ x")], [["{", "x"]])
+
+    def test_ordinary_compound_commands_stay_allowed_for_a_person(self):
+        for cmd in ("if [ -f x ]; then echo yes; fi", "for f in a b; do echo $f; done", "while read l; do echo $l; done < x",
+                    "{ echo a; echo b; } > out.txt", "! test -f x", "if git diff --quiet; then echo clean; fi"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(decide_full(cmd, F), (None, None), cmd)
+
+    def test_unattended_runs_may_not_use_control_flow(self):
+        for cmd in ("if true; then git push -u origin harness/x; fi", "{ git status; }", "! git status",
+                    "for i in 1; do git status; done", "time { git status; }"):
+            with self.subTest(cmd=cmd):
+                payload = {"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": "/work/repo",
+                           "permission_mode": "dontAsk"}
+                with mock.patch.dict(os.environ, {"HARNESS_UNATTENDED": "1"}):
+                    kind, reason = guard.decide_full(payload, branch_fn=lambda _c: F, protected=guard.DEFAULT_PROTECTED,
+                                                     branch_prefix="harness/", gate_check=lambda _c: (True, ""))
+                self.assertEqual(kind, "deny")
+                self.assertIn("control flow", reason)
+
+
 class TestProtectedWrites(unittest.TestCase):
     """The harness's own files (run logs, .git, .harness/, .claude/settings*) are not for an agent to write."""
 

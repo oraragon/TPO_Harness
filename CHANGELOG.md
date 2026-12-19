@@ -5,6 +5,7 @@ All notable changes to the harness plugin. The version is the one in `.claude-pl
 ## Unreleased
 
 - Security (#26, audit H-01, H-02): the run log moved to `.git/harness/<slug>.run.jsonl`, out of the folders an agent can write, and the guard denies writes to run logs and `.git/` (both modes) and to `.harness/` and `.claude/settings*` (unattended runs and worktrees; a person in the main checkout is asked). A gate counts only as its own simple Bash call, or the skills' wrapper; an echoed `exit N` is believed only for the wrapper. Gate records carry a hash of the files, replacing file times and the 1-second slack. A full log, an unreadable config or a config with no gates now deny. `guard.require_gates` in the config no longer switches the check off; use `HARNESS_REQUIRE_GATES=false` in your own session. Existing logs under `.claude/worktrees/` are not read: gates must be run again once.
+- Security (#28, audit H-21, H-22): the guard no longer lets shell structure hide a denied command. `if`, `while`, `for`, `case`, `function`, `{ }` and `!` are delimiters, and a redirection in front of the command (`2>/dev/null git push --force`) does not become the command. Unattended runs are also refused control flow around commands.
 - `scripts/scaffold.py --list` prints the available stacks, each with a description from its `stack.json` (#21).
 - The `vite-ts-game` stack starts empty: a title, an empty state and one test, without the demo game (#20).
 

@@ -33,15 +33,23 @@ SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish"}
 INLINE_INTERPRETERS = {"python", "python3", "node", "perl", "ruby", "php", "deno", "bun"}
 
 
+# Words that start or end a compound command. In command position they are not the program to run
+# (`if true; then git push origin main; fi` runs git), so the tokenizer drops them and the command that
+# follows is judged on its own. Quoted or escaped they are ordinary words.
+SHELL_KEYWORDS = {"if", "then", "elif", "else", "fi", "while", "until", "do", "done", "for", "case", "esac",
+                  "function", "select", "coproc", "{", "}", "!"}
+
+
 class Deny(Exception):
     """Raised with a human-readable reason when a call must be blocked."""
 
 
 class Cmd:
-    def __init__(self, words: List[str], after_pipe: bool, heredoc: bool) -> None:
+    def __init__(self, words: List[str], after_pipe: bool, heredoc: bool, compound: bool = False) -> None:
         self.words = words
         self.after_pipe = after_pipe
         self.heredoc = heredoc
+        self.compound = compound  # a control-flow keyword (if, for, {, !...) came before it in this line
 
 
 # --------------------------------------------------------------------------
@@ -59,6 +67,9 @@ class _Parser:
         self.words: List[str] = []
         self.buf: List[str] = []
         self.in_word = False
+        self.word_quoted = False  # part of the current word was quoted or escaped
+        self.skip_name = False    # the next word is a function's name (`function f { ...; }`)
+        self.compound = False     # a keyword was dropped
         self.after_pipe = False
         self.heredoc = False
         self.pending: List[tuple] = []  # (delimiter, quoted)
@@ -66,14 +77,22 @@ class _Parser:
 
     def end_word(self) -> None:
         if self.in_word:
-            self.words.append("".join(self.buf))
+            word = "".join(self.buf)
+            if not self.words and not self.word_quoted and self.skip_name:
+                self.skip_name = False
+            elif not self.words and not self.word_quoted and word in SHELL_KEYWORDS:
+                self.skip_name = word == "function"
+                self.compound = True
+            else:
+                self.words.append(word)
             self.buf = []
             self.in_word = False
+            self.word_quoted = False
 
     def end_cmd(self, pipe: bool = False) -> None:
         self.end_word()
         if self.words:
-            self.out.append(Cmd(self.words, self.after_pipe, self.heredoc))
+            self.out.append(Cmd(self.words, self.after_pipe, self.heredoc, self.compound))
         self.words = []
         self.heredoc = False
         self.after_pipe = pipe
@@ -83,6 +102,7 @@ class _Parser:
         sub.i = self.i
         sub.run(closer)
         self.i = sub.i
+        self.compound = self.compound or sub.compound
         self.buf.append("$(subst)")  # '$' marks an unresolvable value for the rules
         self.in_word = True
 
@@ -119,6 +139,7 @@ class _Parser:
         s, n = self.s, len(self.s)
         self.i += 1
         self.in_word = True
+        self.word_quoted = True
         while self.i < n:
             ch = s[self.i]
             if ch == '"':
@@ -260,6 +281,7 @@ class _Parser:
                     if s[self.i + 1] != "\n":
                         self.buf.append(s[self.i + 1])
                         self.in_word = True
+                        self.word_quoted = True
                     self.i += 2
                 else:
                     self.i += 1
@@ -269,6 +291,7 @@ class _Parser:
                     raise Deny("unbalanced single quote; cannot inspect the command")
                 self.buf.append(s[self.i + 1:end])
                 self.in_word = True
+                self.word_quoted = True
                 self.i = end + 1
             elif c == '"':
                 self.double_quoted()
@@ -327,6 +350,7 @@ class Ctx:
         # cwd -> (ok, reason): were the project's gates run and passing before this push or PR?
         self.gate_check = gate_check
         self.asks: List[str] = []  # actions that need the user's confirmation, not a refusal
+        self.control_flow = False  # the line used if/for/while/{ }/! around its commands
 
 
 def real_branch(cwd: str) -> Optional[str]:
@@ -373,6 +397,15 @@ def strip_wrappers(words: List[str]) -> List[str]:
     while w:
         if ENV_ASSIGN.match(w[0]):
             w.pop(0)
+            continue
+        if w[0] in SHELL_KEYWORDS:  # `time { git push origin main; }`
+            w.pop(0)
+            continue
+        m = REDIRECT.match(w[0])
+        if m:  # `2>/dev/null git push`: a redirection in front of the command does not make it the command
+            w.pop(0)
+            if not m.group(1) and not m.group(2) and w:
+                w.pop(0)
             continue
         exe = os.path.basename(w[0])
         if exe == "env":
@@ -847,7 +880,7 @@ def sql_is_destructive(text: str) -> Optional[str]:
     return None
 
 
-def db_rule(exe: str, args: List[str], cmd: Cmd) -> None:
+def db_rule(exe: str, args: List[str], cmd: Cmd, lead_stdin: bool = False) -> None:
     joined = " ".join(args)
     if exe in ("dropdb", "dropuser", "pg_restore", "mysqladmin"):
         raise Deny("%s is not allowed" % exe)
@@ -859,7 +892,7 @@ def db_rule(exe: str, args: List[str], cmd: Cmd) -> None:
         positional = [a for a in args if not a.startswith("-")]
         if exe in ("sqlite3", "sqlcipher", "duckdb"):
             inline = inline or len(positional) > 1
-        from_stdin = cmd.heredoc or cmd.after_pipe or any(a.startswith("<") for a in args)
+        from_stdin = cmd.heredoc or cmd.after_pipe or lead_stdin or any(a.startswith("<") for a in args)
         local_file_db = exe in ("sqlite3", "sqlcipher", "duckdb")
         if from_stdin or (not inline and not local_file_db):
             raise Deny("SQL from a file/stdin cannot be inspected; pass a single inline statement")
@@ -907,6 +940,8 @@ def analyze(words: List[str], cmd: Cmd, ctx: Ctx, depth: int = 0) -> None:
     if not w:
         return
     exe, args = os.path.basename(w[0]), w[1:]
+    # A `< file` in front of the command feeds it like one after it (`<script bash`).
+    lead_stdin = any(x.startswith("<") for x in words[:len(words) - len(w)])
 
     if ctx.unattended:
         for word in words[:len(words) - len(w)]:  # assignments and `env` options in front of the command
@@ -918,7 +953,7 @@ def analyze(words: List[str], cmd: Cmd, ctx: Ctx, depth: int = 0) -> None:
         target = args[0]
         ctx.cwd = target if os.path.isabs(target) else os.path.join(ctx.cwd, target)
 
-    for word in w:
+    for word in words:  # all of them, redirections in front included: `< .env cat`
         if is_env_path(word):
             raise Deny("access to .env files is not allowed")
         if path_denied(word, ctx.deny_paths):
@@ -952,17 +987,22 @@ def analyze(words: List[str], cmd: Cmd, ctx: Ctx, depth: int = 0) -> None:
         if code is not None:
             for c in parse(code, depth + 1):
                 analyze(c.words, c, ctx, depth + 1)
-        elif cmd.after_pipe or cmd.heredoc or any(a.startswith("<") for a in args):
+        elif cmd.after_pipe or cmd.heredoc or lead_stdin or any(a.startswith("<") for a in args):
             raise Deny("feeding a shell from a pipe/heredoc/stdin cannot be inspected")
     elif exe in INLINE_INTERPRETERS or re.match(r"^python3\.\d+$", exe):
         for idx, a in enumerate(args):
             if a in ("-c", "-e", "-p", "--eval", "--print") and idx + 1 < len(args):
                 code_scan(args[idx + 1])
-        if cmd.after_pipe or cmd.heredoc:
+        if cmd.after_pipe or cmd.heredoc or lead_stdin:
             raise Deny("feeding an interpreter from a pipe/heredoc cannot be inspected")
 
     deploy_rule(exe, args)
-    db_rule(exe, args, cmd)
+    db_rule(exe, args, cmd, lead_stdin)
+    # Noted here, refused in check_command once every command was judged, so that a denied command keeps
+    # its own reason. The profile's rules are exact commands; control flow around one is not what they were
+    # written for (Claude Code's own handling of it under dontAsk has not been checked, docs/DESIGN.md 8b).
+    if cmd.compound or any(x in SHELL_KEYWORDS for x in words[:len(words) - len(w)]):
+        ctx.control_flow = True
 
 
 def check_command(command: str, ctx: Ctx) -> None:
@@ -970,6 +1010,9 @@ def check_command(command: str, ctx: Ctx) -> None:
         raise Deny("the session is inside a protected directory (deny_paths)")
     for c in parse(command):
         analyze(c.words, c, ctx)
+    if ctx.unattended and ctx.control_flow:
+        raise Deny("unattended runs may not use shell control flow (if, for, while, { }, !): run each "
+                   "command on its own")
 
 
 FILE_TOOLS = {"Read", "Edit", "Write", "MultiEdit", "NotebookEdit", "Grep", "Glob"}

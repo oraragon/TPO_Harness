@@ -250,7 +250,8 @@ def gate_evidence_cannot_be_forged(p):
     p.gate_ran(1, command="make test || true", stdout="FAILED\n")
     p.gate_ran(1, command="make test | tail -1", stdout="FAILED\n")
     p.gate_ran(1, command="make test || echo 'exit 0'", stdout="FAILED\nexit 0\n")
-    kinds = [json.loads(line)["kind"] for line in open(log)] if os.path.exists(log) else []
+    with open(log) as fh:
+        kinds = [json.loads(line)["kind"] for line in fh] if os.path.exists(log) else []
     check("gate" not in kinds, "none of the forged runs may leave a gate record: %r" % kinds)
     check(p.guard(push)[0] == "deny", "none of the forged runs may let a push through")
     # the output of a plain gate is not read for an exit code: a failing gate that prints `exit 0` still fails
