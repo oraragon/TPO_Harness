@@ -38,6 +38,8 @@
       "Bash(gh issue comment *)",
       "Bash(python3 \"<plugin_root>/scripts/issues.py\" read *)",
       "Bash(python3 <plugin_root>/scripts/issues.py read *)",
+      "Bash(python3 \"<plugin_root>/scripts/issues.py\" stop *)",
+      "Bash(python3 <plugin_root>/scripts/issues.py stop *)",
       "Bash(python3 \"<plugin_root>/scripts/result.py\" write *)",
       "Bash(python3 <plugin_root>/scripts/result.py write *)",
       "Bash(git fetch origin *)",

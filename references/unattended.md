@@ -50,7 +50,8 @@ Every unattended run ends with a result, also when it is refused before a branch
    - before there is one: `<main checkout>/.claude/worktrees/issue-<n>.result.draft.json` (`no-issue` instead of `issue-<n>` when there is no issue number).
 2. Run `python3 "<plugin root>/scripts/result.py" write <draft>`. `<plugin root>` is the folder that holds this `references/` folder: write its absolute path out, not a variable.
 3. If it refuses, fix what it names in the draft and run it again.
-4. End your last message with the lines it printed, from one `<!-- harness-result -->` to the other, unchanged, with nothing after them.
+4. If the result's `status` is `needs-human`, `failed` or `refused`, and it has an `issue`, run `python3 "<plugin root>/scripts/issues.py" stop <slug>` once, where `<slug>` is the name of the result file without `.result.json`. It posts one comment on the issue (the status, the reason and what a person must do) and adds the `needs-human` label, and it never removes `agent-ready`. It does nothing for a run that opened a pull request, and a second call adds no second comment. If it fails, say so in your message; the result stands.
+5. End your last message with the lines it printed, from one `<!-- harness-result -->` to the other, unchanged, with nothing after them.
 
 The script names the file after the worktree (or `issue-<n>`), puts it in `.claude/worktrees/` of the main checkout and removes the draft.
 
