@@ -6,7 +6,7 @@ A Claude Code plugin that lets AI agents take work from an idea to a pull reques
 - **Agents do** the writing, testing and reviewing, each task in its own git worktree.
 - **"Done" is proven**, not claimed: your project's tests must pass and an independent read-only reviewer must find no blockers.
 
-> **Status:** early (v0.1), in pilot use on two private projects. Expect changes.
+> **Status:** v0.3.1, in pilot use on two private projects. Expect changes. See the [changelog](CHANGELOG.md).
 
 An **unattended mode**, for runs started by another program, is being built: so far only `/harness:feature` supports it ([design](docs/DESIGN.md#9a-unattended-mode-decided-2026-12-14-being-built)). It does not change interactive use: when you run the skills yourself, you still approve every plan and merge every pull request.
 
