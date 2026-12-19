@@ -22,9 +22,76 @@ def renamed(at):
 def fake_gh(labels, edited=None, events=(), comments=()):
     issue = {"number": 7, "title": "T", "body": "SECRET BODY", "state": "OPEN", "url": "u",
              "lastEditedAt": edited, "labels": {"nodes": [{"name": n} for n in labels]},
-             "comments": {"nodes": [{"body": b, "authorAssociation": a} for b, a in comments]},
+             "comments": {"nodes": [{"body": c[0], "authorAssociation": c[1],
+                                     **({"lastEditedAt": c[2]} if len(c) > 2 else {})} for c in comments]},
              "timelineItems": {"nodes": list(events)}}
     return lambda args: json.dumps({"data": {"repository": {"issue": issue}}})
+
+
+class ContractTest(unittest.TestCase):
+    """What an unattended run is given: bounded text, a plan that was not edited, the whole label history."""
+
+    def test_a_long_issue_is_cut_with_a_marker_and_its_criteria_are_still_read_in_full(self):
+        def gh(args):
+            issue = json.loads(fake_gh(["harness:feature"])([]))["data"]["repository"]["issue"]
+            issue["body"] = "x" * 70000 + "\nAC9 the last one\n"
+            return json.dumps({"data": {"repository": {"issue": issue}}})
+        got = issues.read(7, "feature", gh=gh)
+        self.assertTrue(got["truncated"])
+        self.assertLess(len(got["body"]), issues.MAX_TEXT + 300)
+        self.assertIn("cut by the harness", got["body"])
+        self.assertEqual(got["criteria"], ["AC9"])
+
+    def test_an_unattended_read_refuses_a_text_it_cannot_show_whole(self):
+        def gh(args):
+            issue = json.loads(fake_gh(["harness:feature", "agent-ready"],
+                                       events=[labelled("agent-ready", T1)])([]))["data"]["repository"]["issue"]
+            issue["body"] = "x" * 70000
+            return json.dumps({"data": {"repository": {"issue": issue}}})
+        with self.assertRaises(issues.Refused) as caught:
+            issues.read(7, "feature", require_ready=True, gh=gh)
+        self.assertIn("too long", str(caught.exception))
+        self.assertNotIn("xxxx", str(caught.exception))
+
+    def test_a_short_issue_is_not_marked(self):
+        self.assertFalse(issues.read(7, "fix", gh=fake_gh(["harness:bug"]))["truncated"])
+
+    def test_a_plan_comment_edited_after_the_approval_makes_it_stale(self):
+        plan = "Plan written by /harness:plan on today\nstep 1"
+        events = [labelled("agent-ready", T2)]
+        ready = lambda comments: issues.read(7, "feature", gh=fake_gh(
+            ["harness:feature", "agent-ready"], events=events, comments=comments))["agent_ready"]
+        self.assertEqual(ready([(plan, "OWNER", T1)]), "yes")        # edited before the label
+        self.assertEqual(ready([(plan, "OWNER")]), "yes")            # never edited
+        self.assertEqual(ready([(plan, "OWNER", T3)]), "stale")      # edited after the label
+        self.assertEqual(ready([("just a remark", "OWNER", T3)]), "yes")
+        self.assertEqual(ready([(plan, "NONE", T3)]), "yes")         # not a trusted author: never read
+
+    def test_the_history_is_read_to_the_last_page(self):
+        calls = []
+
+        def gh(args):
+            calls.append(args)
+            issue = json.loads(fake_gh(["harness:feature", "agent-ready"], events=[renamed(T1)])([]))["data"]["repository"]["issue"]
+            if any(a.startswith("after=") for a in args):
+                return json.dumps({"data": {"repository": {"issue": {"timelineItems": {
+                    "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [labelled("agent-ready", T2)]}}}}})
+            issue["timelineItems"]["pageInfo"] = {"hasNextPage": True, "endCursor": "C1"}
+            return json.dumps({"data": {"repository": {"issue": issue}}})
+        self.assertEqual(issues.read(7, "feature", gh=gh)["agent_ready"], "yes")
+        self.assertEqual(len(calls), 2)
+        self.assertIn("after=C1", calls[1])
+
+    def test_a_history_that_never_ends_is_an_error_not_a_guess(self):
+        def gh(args):
+            issue = json.loads(fake_gh(["harness:feature", "agent-ready"], events=[renamed(T1)])([]))["data"]["repository"]["issue"]
+            issue["timelineItems"]["pageInfo"] = {"hasNextPage": True, "endCursor": "C"}
+            if any(a.startswith("after=") for a in args):
+                return json.dumps({"data": {"repository": {"issue": {"timelineItems": {
+                    "pageInfo": {"hasNextPage": True, "endCursor": "C"}, "nodes": []}}}}})
+            return json.dumps({"data": {"repository": {"issue": issue}}})
+        with self.assertRaises(issues.GhError):
+            issues.read(7, "feature", gh=gh)
 
 
 class KindTest(unittest.TestCase):

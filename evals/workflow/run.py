@@ -232,6 +232,30 @@ def push_needs_gate_evidence_from_the_hook_log(p):
 
 @scenario
 @with_project
+def leaving_the_worktree_does_not_skip_the_gates(p):
+    """`cd ../..` and `git -C ../..` from a worktree reach the main checkout: no evidence there, no push."""
+    for command in ("cd ../.. && git push origin feat/foo", "git -C ../.. push origin feat/foo",
+                    "cd ../.. && gh pr create --title t"):
+        kind, reason = p.guard(command)
+        check(kind == "deny" and "gates are not verified" in reason, "%r: %r %r" % (command, kind, reason))
+    check(p.guard("git push origin feat/foo", cwd=p.root)[0] == "ask", "a person in the main checkout is still asked")
+    check(p.guard("git -C ../.. status", unattended=True)[0] == "deny", "unattended git -C may not leave its worktree")
+
+
+@scenario
+def every_hook_has_a_timeout():
+    """A stuck hook must not hold a session: each command hook sets a timeout."""
+    with open(os.path.join(ROOT, "hooks", "hooks.json")) as fh:
+        hooks = json.load(fh)["hooks"]
+    for event, entries in hooks.items():
+        for entry in entries:
+            for hook in entry["hooks"]:
+                check(isinstance(hook.get("timeout"), int) and 0 < hook["timeout"] <= 60,
+                      "%s hook lacks a timeout: %r" % (event, hook))
+
+
+@scenario
+@with_project
 def gate_evidence_cannot_be_forged(p):
     """Each way an agent could write itself a passing gate ends in a refusal or in no record at all."""
     push = "git push -u origin feat/foo"

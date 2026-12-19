@@ -25,8 +25,6 @@ import sys
 from typing import Callable, List, Optional
 
 DEFAULT_PROTECTED = ("main", "master")
-PROTECTED_KEY = re.compile(r"^\s*protected_branches\s*:\s*\[([^\]]*)\]")
-DENY_PATHS_KEY = re.compile(r"^\s*deny_paths\s*:\s*\[([^\]]*)\]")
 BRANCH_PREFIX_KEY = re.compile(r"""^\s*branch_prefix\s*:\s*["']?([^"'\s#]+)""")
 MAX_DEPTH = 5
 
@@ -346,6 +344,7 @@ class Ctx:
         self.unattended = unattended
         self.branch_prefix = branch_prefix
         self.cwd = cwd
+        self.origin_cwd = cwd  # where the session runs; `cd` and `git -C` move `cwd`, not this
         self.branch_fn = branch_fn
         self.protected = protected
         self.deny_paths = deny_paths
@@ -625,6 +624,12 @@ def git_rule(args: List[str], ctx: Ctx, depth: int = 0) -> None:
         a = args[i]
         if a == "-C" and i + 1 < len(args):
             cwd = args[i + 1] if os.path.isabs(args[i + 1]) else os.path.join(cwd, args[i + 1])
+            if ctx.unattended:
+                target = os.path.normpath(cwd)
+                origin = os.path.normpath(ctx.origin_cwd)
+                if not (re.search(r"/\.claude/worktrees/[^/]+", target + "/") or target == origin
+                        or target.startswith(origin + os.sep)):
+                    raise Deny("unattended runs may not use `git -C` outside their own worktree (%s)" % args[i + 1])
             i += 2
         elif a == "-c" and i + 1 < len(args):
             if args[i + 1].lower().startswith("alias."):
@@ -1214,21 +1219,45 @@ def find_config(payload: dict) -> Optional[str]:
         d = parent
 
 
-def config_list(payload: dict, key_rx) -> Optional[tuple]:
-    """Items of a one-line flow list key (`key: [a, b]`) in the project config, or None."""
-    cfg = find_config(payload)
-    if not cfg:
-        return None
+def read_list(cfg: str, key: str) -> Optional[tuple]:
+    """Items of the list `key` in the config file: a flow list (`key: [a, b]`) or a block list
+    (`key:` and then `- a` lines). None when the key is absent. A key that is there in any other form
+    (a bare value, an unclosed `[`) raises Deny: reading it as "no list" would silently drop a protection."""
     try:
         with open(cfg, encoding="utf-8") as fh:
-            for line in fh:
-                m = key_rx.match(line)
-                if m:
-                    names = [b.strip().strip("'\"") for b in m.group(1).split(",")]
-                    return tuple(b for b in names if b)
+            lines = fh.read().splitlines()
     except OSError:
-        pass
+        return None
+    rx = re.compile(r"^\s*" + re.escape(key) + r"\s*:\s*(.*?)\s*(#.*)?$")
+    for n, line in enumerate(lines):
+        if line.lstrip().startswith("#"):
+            continue
+        m = rx.match(line)
+        if not m:
+            continue
+        value = m.group(1)
+        if value.startswith("[") and value.endswith("]"):
+            items = [b.strip().strip("'\"") for b in value[1:-1].split(",")]
+            return tuple(b for b in items if b)
+        if value == "":
+            items = []
+            for follow in lines[n + 1:]:
+                if not follow.strip() or follow.lstrip().startswith("#"):
+                    continue
+                bullet = re.match(r"^\s*-\s+(.*?)\s*(#.*)?$", follow)
+                if not bullet:
+                    break
+                items.append(bullet.group(1).strip().strip("'\""))
+            return tuple(b for b in items if b)
+        raise Deny("%s line %d: `%s` must be a list, `[a, b]` on one line or `- a` lines under the key; "
+                   "found %r" % (os.path.basename(os.path.dirname(cfg)) + "/" + os.path.basename(cfg), n + 1,
+                                 key, value[:40]))
     return None
+
+
+def config_list(payload: dict, key: str) -> Optional[tuple]:
+    cfg = find_config(payload)
+    return read_list(cfg, key) if cfg else None
 
 
 def resolve_protected(payload: dict) -> tuple:
@@ -1237,7 +1266,7 @@ def resolve_protected(payload: dict) -> tuple:
     if env:
         names = [b.strip() for b in env.split(",") if b.strip()]
         return tuple(names) or DEFAULT_PROTECTED
-    return config_list(payload, PROTECTED_KEY) or DEFAULT_PROTECTED
+    return config_list(payload, "protected_branches") or DEFAULT_PROTECTED
 
 
 def resolve_deny_paths(payload: dict) -> tuple:
@@ -1245,7 +1274,7 @@ def resolve_deny_paths(payload: dict) -> tuple:
     env = os.environ.get("HARNESS_DENY_PATHS")
     if env:
         return tuple(b.strip() for b in env.split(",") if b.strip())
-    return config_list(payload, DENY_PATHS_KEY) or ()
+    return config_list(payload, "deny_paths") or ()
 
 
 def resolve_branch_prefix(payload: dict) -> Optional[str]:
@@ -1277,7 +1306,7 @@ def default_gate_check(payload: dict) -> Callable[[str], tuple]:
     def check(cwd: str) -> tuple:
         try:
             import runlog
-            return runlog.gates_status(cwd, cfg, is_unattended(payload))
+            return runlog.gates_status(cwd, cfg, is_unattended(payload), payload.get("cwd") or os.getcwd())
         except Exception as exc:
             return False, "could not check the gate record (%s: %s)" % (type(exc).__name__, exc)
     return check
@@ -1291,7 +1320,7 @@ def default_change_check(payload: dict) -> Callable[[str], tuple]:
     def check(cwd: str) -> tuple:
         try:
             import runlog
-            if not cfg or not runlog.locate(cwd, cfg)[2]:
+            if not cfg or runlog.where(cwd, cfg)[0] != "worktree":
                 return True, ""
             return runlog.protected_status(cwd, cfg)
         except Exception as exc:

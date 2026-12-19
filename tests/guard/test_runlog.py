@@ -663,6 +663,61 @@ class TestGuardRule(unittest.TestCase):
         self.p.pass_all()
         self.assertEqual(self.decide(cmd, cwd=self.p.root)[0], "ask")
 
+    def test_leaving_the_worktree_does_not_leave_the_check(self):
+        for cmd in ("cd ../.. && git push origin feat/foo", "git -C ../.. push origin feat/foo",
+                    "cd %s && git push origin feat/foo" % self.p.root, "git -C %s push origin feat/foo" % self.p.root,
+                    "cd ../.. && gh pr create --title t"):
+            with self.subTest(cmd=cmd):
+                kind, why = self.decide(cmd)
+                self.assertEqual(kind, "deny")
+                self.assertIn("gates are not verified", why)
+
+    def test_a_person_in_the_main_checkout_is_not_checked_but_an_unattended_run_is(self):
+        self.assertEqual(self.decide("git push origin feat/foo", cwd=self.p.root)[0], "ask")
+        payload = {"tool_name": "Bash", "cwd": self.p.root, "permission_mode": "dontAsk",
+                   "tool_input": {"command": "git push -u origin harness/foo"}}
+        with mock.patch.dict(os.environ, {"HARNESS_UNATTENDED": "1"}):
+            kind, why = guard.decide_full(payload, branch_fn=lambda c: "harness/foo", protected=("main",),
+                                          branch_prefix="harness/", change_check=lambda c: (True, ""))
+        self.assertEqual(kind, "deny")
+        self.assertIn("gates are not verified", why)
+
+    def test_a_repository_that_is_not_part_of_the_project_is_refused(self):
+        env = mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": self.p.root})
+        env.start()
+        self.addCleanup(env.stop)
+        with tempfile.TemporaryDirectory() as other:
+            other = os.path.realpath(other)
+            run(other, "init", "-q", "-b", "main")
+            for cwd, cmd in ((self.p.wt, "git -C %s push origin feat/foo" % other), (other, "git push origin feat/foo")):
+                kind, why = self.decide(cmd, cwd=cwd)
+                self.assertEqual(kind, "deny", cmd)
+                self.assertIn("not a worktree of this project", why)
+
+    def test_a_worktree_created_elsewhere_is_refused(self):
+        env = mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": self.p.root})
+        env.start()
+        self.addCleanup(env.stop)
+        elsewhere = os.path.join(self.p.tmp.name + "-wt")
+        run(self.p.root, "worktree", "add", "-q", elsewhere, "-b", "feat/else")
+        self.addCleanup(lambda: __import__("shutil").rmtree(elsewhere, ignore_errors=True))
+        kind, why = self.decide("git push origin feat/else", cwd=os.path.realpath(elsewhere))
+        self.assertEqual(kind, "deny")
+        self.assertIn("not a worktree of this project", why)
+
+    def test_unattended_git_dash_C_must_stay_in_its_own_worktree(self):
+        def unattended(cmd, cwd):
+            payload = {"tool_name": "Bash", "cwd": cwd, "permission_mode": "dontAsk", "tool_input": {"command": cmd}}
+            with mock.patch.dict(os.environ, {"HARNESS_UNATTENDED": "1"}):
+                return guard.decide_full(payload, branch_fn=lambda c: "harness/foo", protected=("main",),
+                                         branch_prefix="harness/", gate_check=lambda c: (True, ""),
+                                         change_check=lambda c: (True, ""))
+        self.assertEqual(unattended("git -C ../.. status", self.p.wt)[0], "deny")
+        self.assertEqual(unattended("git -C %s status" % self.p.root, self.p.wt)[0], "deny")
+        self.assertEqual(unattended("git -C /tmp status", self.p.wt)[0], "deny")
+        self.assertEqual(unattended("git -C . status", self.p.wt), (None, None))
+        self.assertEqual(unattended("git -C .claude/worktrees/foo status", self.p.root), (None, None))
+
     def test_protected_push_is_still_denied_first(self):
         kind, why = self.decide("git push origin main")
         self.assertEqual(kind, "deny")

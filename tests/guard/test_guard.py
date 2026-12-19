@@ -751,6 +751,30 @@ class TestEndToEnd(unittest.TestCase):
             allowed = self.run_guard(self.payload("git push origin feat/x", d), project_dir=d)
             self.assertIn('"ask"', allowed.stdout)
 
+    def test_block_lists_protect_every_listed_branch(self):
+        text = "git:\n  protected_branches:\n    - main\n    - 'development'  # integration\n  base_branch: main\n"
+        with tempfile.TemporaryDirectory() as d:
+            self.make_project(d, text)
+            for branch in ("development", "main"):
+                denied = self.run_guard(self.payload("git push origin " + branch, d), project_dir=d)
+                self.assertIn("deny", denied.stdout, branch)
+            self.assertIn('"ask"', self.run_guard(self.payload("git push origin feat/x", d), project_dir=d).stdout)
+
+    def test_block_lists_work_for_deny_paths(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.make_project(d, "guard:\n  deny_paths:\n    - private-data\n  other: 1\n")
+            self.assertEqual(guard.resolve_deny_paths({"cwd": d}), ("private-data",))
+
+    def test_a_list_key_in_another_form_denies_and_names_the_line(self):
+        for text in ("git:\n  protected_branches: development\n", "git:\n  protected_branches: [main, development\n"):
+            with tempfile.TemporaryDirectory() as d:
+                self.make_project(d, text)
+                r = self.run_guard(self.payload("git status", d), project_dir=d)
+                out = json.loads(r.stdout)["hookSpecificOutput"]
+                self.assertEqual(out["permissionDecision"], "deny", text)
+                self.assertIn("protected_branches", out["permissionDecisionReason"])
+                self.assertIn("line 2", out["permissionDecisionReason"])
+
     def test_env_overrides_config_and_default_applies_without_key(self):
         with tempfile.TemporaryDirectory() as d:
             self.make_project(d, "git:\n  protected_branches: [release]\n")

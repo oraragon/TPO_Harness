@@ -27,7 +27,7 @@ An **unattended mode**, for runs started by another program, is being built: so 
 
 | You need | Why |
 |---|---|
-| Claude Code | The harness is a plugin for it |
+| Claude Code | The harness is a plugin for it. Developed and tried with 2.1.346. The guard hook uses `"onFailure": "block"` and a 30-second `timeout`; the oldest version that supports both has not been determined, so use a current release and check with `claude plugin validate .` if hooks seem not to run |
 | A project on GitHub with **Issues enabled** | PRDs and bugs are issues; every change is a pull request |
 | `gh` installed, logged in, with **write** access to the repository | The skills read issues and open pull requests with it |
 | `git` and Python 3.9+ | Worktrees, and the harness scripts (no packages to install) |

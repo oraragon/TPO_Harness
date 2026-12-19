@@ -113,17 +113,52 @@ def gates_switched_off(unattended: bool) -> bool:
 # --------------------------------------------------------------------------
 # Where things live
 # --------------------------------------------------------------------------
+def where(cwd: Optional[str], cfg: Optional[str] = None) -> Tuple[str, Optional[str], Optional[str]]:
+    """(kind, project root, log slug) for a directory, by the git checkout that holds it, not by its name.
+
+    kind is "worktree" (a checkout under `<root>/.claude/worktrees/<slug>`), "main" (the project's own
+    checkout, which also holds `.claude/` and the folders inside it) or "elsewhere" (any other repository, or
+    not a repository). `cd ../..` and `git -C ../..` therefore change the kind, as they change the checkout."""
+    real = os.path.realpath(os.path.abspath(cwd or os.getcwd()))
+    i = real.find(WORKTREES)
+    root = real[:i] if i >= 0 else None
+    if root is None and cfg:
+        cfg_real = os.path.realpath(cfg)
+        j = cfg_real.find(WORKTREES)  # a config found inside a worktree belongs to the main checkout's project
+        root = cfg_real[:j] if j >= 0 else os.path.dirname(os.path.dirname(cfg_real))
+    if root is None:
+        return "elsewhere", None, None
+    top = None
+    probe = real
+    while probe and not os.path.isdir(probe):  # a directory that was removed: judge its parent
+        parent = os.path.dirname(probe)
+        if parent == probe:
+            break
+        probe = parent
+    out = _git(probe, "rev-parse", "--show-toplevel") if os.path.isdir(probe) else None
+    if out:
+        top = os.path.realpath(out)
+    prefix = os.path.join(root, ".claude", "worktrees") + os.sep
+    if top and top.startswith(prefix):
+        slug = top[len(prefix):].split(os.sep)[0]
+        return ("worktree", root, slug) if slug else ("elsewhere", root, None)
+    if top is None:
+        # Not a git checkout (yet): fall back to the path, as for a worktree that is being created.
+        if i >= 0:
+            slug = real[i + len(WORKTREES):].split(os.sep)[0]
+            return ("worktree", root, slug) if slug else ("elsewhere", root, None)
+        return "main", root, "_main"
+    if top == root:
+        return "main", root, "_main"
+    return "elsewhere", root, None
+
+
 def locate(cwd: Optional[str], cfg: Optional[str] = None) -> Tuple[Optional[str], Optional[str], bool]:
     """(project root, log slug, inside a harness worktree) for a session directory."""
-    cwd = os.path.abspath(cwd or os.getcwd())
-    i = cwd.find(WORKTREES)
-    if i >= 0:
-        slug = cwd[i + len(WORKTREES):].split(os.sep)[0]
-        if slug:
-            return cwd[:i], slug, True
-    if cfg:
-        return os.path.dirname(os.path.dirname(os.path.abspath(cfg))), "_main", False
-    return None, None, False
+    kind, root, slug = where(cwd, cfg)
+    if kind == "elsewhere":
+        return (root, "_main", False) if root else (None, None, False)
+    return root, slug, kind == "worktree"
 
 
 def log_dir(root: str) -> str:
@@ -388,12 +423,18 @@ def log_decision(payload: dict, kind: str, reason: str) -> None:
 # --------------------------------------------------------------------------
 # Evidence for the guard
 # --------------------------------------------------------------------------
-def gates_status(cwd: str, cfg: Optional[str], unattended: bool = False) -> Tuple[bool, str]:
+def gates_status(cwd: str, cfg: Optional[str], unattended: bool = False,
+                 session_cwd: Optional[str] = None) -> Tuple[bool, str]:
     """(True, "") when every configured gate passed on exactly the files that are there now.
 
-    Applies inside a harness worktree of a project that opted in with a config. A config that cannot
-    be read, or that lists no gates, refuses there: a check that cannot run is not a pass. A person can switch
-    the check off for their own session with HARNESS_REQUIRE_GATES=false (never for unattended runs).
+    `cwd` is the checkout the push or PR is about (after any `cd` or `git -C`), `session_cwd` where the
+    session runs. Judged by the git checkout, not the path text:
+      a worktree of the project      its own gate record is required;
+      the project's main checkout    required for an unattended run and for a session that runs inside a
+                                     worktree (`cd ../.. && git push`), not for a person working there;
+      any other repository           refused: no gate record can exist for it.
+    A config that cannot be read, or that lists no gates, refuses. A person can switch the check off for
+    their own session with HARNESS_REQUIRE_GATES=false (never for unattended runs).
     """
     if not cfg:
         return True, ""
@@ -401,21 +442,28 @@ def gates_status(cwd: str, cfg: Optional[str], unattended: bool = False) -> Tupl
         return True, ""
     if not os.path.isfile(cfg):
         return False, "the project config %s cannot be read, so the gates are unknown" % cfg
+    kind, root, slug = where(cwd, cfg)
+    if kind == "elsewhere":
+        return False, ("%s is not a worktree of this project (.claude/worktrees/<name>) nor its main checkout; "
+                       "push and open the PR from the task's worktree" % cwd)
+    if kind == "main":
+        origin = where(session_cwd, cfg)[0] if session_cwd else "main"
+        if origin != "worktree" and not unattended:
+            return True, ""
     gates = config_gates(cfg)
-    root, slug, in_worktree = locate(cwd, cfg)
-    if not in_worktree or not root:
-        return True, ""
     if not gates:
         return False, "%s has no `gates:` block (at least `test` is required), so there is nothing to verify" % cfg
     if not os.path.isdir(cwd):
         return False, "the directory %s does not exist, so the gate record cannot be checked; use the worktree's real path" % cwd
     form = ("exactly as written" if unattended
             else "exactly as written, or as `out=$(<gate> 2>&1); code=$?; echo \"$out\" | tail -n 15; echo \"exit $code\"`")
-    how = ("Run %s from the worktree, each as its own call %s, with nothing chained or piped, and push only "
-           "when all pass after your last change." % (", ".join("`%s`" % g for g in gates.values()), form))
+    how = ("Run %s from %s, each as its own call %s, with nothing chained or piped, and push only "
+           "when all pass after your last change."
+           % (", ".join("`%s`" % g for g in gates.values()),
+              "the worktree" if kind == "worktree" else "this checkout", form))
     try:
         if os.path.getsize(log_file(root, slug)) > HARD_MAX_BYTES:
-            return False, "the run log for this worktree is full (%s); a person must archive it" % log_file(root, slug)
+            return False, "the run log for this checkout is full (%s); a person must archive it" % log_file(root, slug)
     except OSError:
         pass
 
@@ -425,7 +473,7 @@ def gates_status(cwd: str, cfg: Optional[str], unattended: bool = False) -> Tupl
             latest[rec["gate"]] = rec
     missing = [gates[n] for n in gates if n not in latest]
     if missing:
-        return False, "no recorded run of %s in this worktree. %s" % (", ".join("`%s`" % m for m in missing), how)
+        return False, "no recorded run of %s in this checkout. %s" % (", ".join("`%s`" % m for m in missing), how)
     failed = [gates[n] for n in gates if latest[n].get("exit") != 0]
     if failed:
         return False, "the last run of %s did not pass. %s" % (", ".join("`%s`" % f for f in failed), how)
@@ -435,7 +483,7 @@ def gates_status(cwd: str, cfg: Optional[str], unattended: bool = False) -> Tupl
         return False, "cannot read the files of %s to check the gates are current (is it a git checkout?)" % cwd
     stale = [n for n in gates if latest[n].get("tree") != now]
     if stale:
-        return False, "files in this branch changed after the last run of %s. %s" % (
+        return False, "files in this checkout changed after the last run of %s. %s" % (
             ", ".join("`%s`" % gates[n] for n in stale), how)
     return True, ""
 
@@ -443,18 +491,13 @@ def gates_status(cwd: str, cfg: Optional[str], unattended: bool = False) -> Tupl
 # --------------------------------------------------------------------------
 # What the run changed that decides whether its gates mean anything
 # --------------------------------------------------------------------------
-PROTECTED_PATHS_KEY = re.compile(r"^\s*protected_paths\s*:\s*\[([^\]]*)\]")
 # A file that is a test by its name or its folder, whatever the stack.
 TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|specs?)/|(^|/)test_[^/]*\.py$|_test\.(py|go|rb|rs)$|\.(test|spec)\.[A-Za-z]+$")
 
 
 def protected_patterns(cfg: str) -> List[str]:
-    """`guard.protected_paths` from the config (a one-line flow list), or []."""
-    for line in _lines(cfg):
-        m = PROTECTED_PATHS_KEY.match(line)
-        if m:
-            return [x.strip().strip("'\"") for x in m.group(1).split(",") if x.strip().strip("'\"")]
-    return []
+    """`guard.protected_paths` from the config (a flow or block list), or []. A malformed one raises."""
+    return list(guard.read_list(cfg, "protected_paths") or ())
 
 
 def _matches(path: str, pattern: str) -> bool:
