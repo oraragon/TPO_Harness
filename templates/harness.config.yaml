@@ -65,9 +65,11 @@ guard:
   # components). One-line flow list, exactly this form. Example: [private-data]
   deny_paths: []
   # Files the gates depend on (patterns: no `/` matches the file name anywhere, `**` spans
-  # folders). One-line flow list. An unattended run that modifies or deletes one cannot push
+  # folders). One-line flow list. An unattended run that adds, modifies or deletes one cannot push
   # or open a PR and ends needs-human; interactively the push prompt names the files.
-  # Adding a file never counts; deleting a test file always does. Example for a Node project:
+  # A new file counts too (a second vitest.config.* decides what the gates run). Always protected,
+  # listed or not: .github/workflows/**, deleting a test file, and adding a test with the name of an
+  # existing one (it can replace it). Example for a Node project:
   # protected_paths: [package.json, vitest.config.*, tsconfig*.json, "tests/**"]
   protected_paths: []
   # Before `git push` and `gh pr create` from a harness worktree, the guard checks

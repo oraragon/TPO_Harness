@@ -526,12 +526,32 @@ def _matches(path: str, pattern: str) -> bool:
     return re.fullmatch(rx, path) is not None
 
 
+# Always protected, whatever the config says: the CI workflows. The server-side check (`gates.yml`) is
+# what the gates mean once the pull request exists.
+ALWAYS_PROTECTED = (".github/workflows/**",)
+
+
+def _base_test_names(top: str, mb: str) -> Dict[str, List[str]]:
+    """Test files of the base commit by file name: {"a.test.ts": ["src/a.test.ts"]}."""
+    try:
+        r = subprocess.run(["git", "-C", top, "ls-tree", "-r", "--name-only", "-z", mb],
+                           capture_output=True, timeout=30)
+    except Exception:
+        return {}
+    names: Dict[str, List[str]] = {}
+    for path in r.stdout.decode("utf-8", "surrogateescape").split("\0"):
+        if path and TEST_PATH.search(path):
+            names.setdefault(os.path.basename(path), []).append(path)
+    return names
+
+
 def protected_changes(cwd: str, cfg: str) -> Optional[Dict[str, List[str]]]:
     """What a branch changed that lets it pass its own gates without fixing anything, against the base branch.
 
-    {"changed": files matching `guard.protected_paths` that were modified or deleted,
-     "deleted_tests": test files that were deleted}. Adding a file never counts (a new test is the point).
-    None when the comparison cannot be made."""
+    {"changed": files matching `guard.protected_paths` (or a CI workflow) that were added, modified or deleted,
+     "deleted_tests": test files that were deleted,
+     "shadowed_tests": new test files with the name of a test that already exists elsewhere}.
+    Adding a test with a new name never counts (a new test is the point). None when the comparison cannot be made."""
     base = config_value(cfg, "base_branch")
     top = _git(cwd, "rev-parse", "--show-toplevel")
     if not base or not top:
@@ -546,17 +566,35 @@ def protected_changes(cwd: str, cfg: str) -> Optional[Dict[str, List[str]]]:
         return None
     if r.returncode != 0:
         return None
-    parts = r.stdout.decode("utf-8", "surrogateescape").split("\0")
-    patterns = protected_patterns(cfg)
-    changed, deleted = [], []
+    parts = [p for p in r.stdout.decode("utf-8", "surrogateescape").split("\0") if p]
+    # `git diff` does not show files that git does not know yet; they count as added
+    try:
+        u = subprocess.run(["git", "-C", top, "ls-files", "-z", "-o", "--exclude-standard"],
+                           capture_output=True, timeout=30)
+    except Exception:
+        return None
+    if u.returncode != 0:
+        return None
+    for path in u.stdout.decode("utf-8", "surrogateescape").split("\0"):
+        if path:
+            parts += ["A", path]
+    patterns = protected_patterns(cfg) + list(ALWAYS_PROTECTED)
+    changed, deleted, shadowed = [], [], []
+    base_tests: Optional[Dict[str, List[str]]] = None
     for status, path in zip(parts[0::2], parts[1::2]):
-        if not path or status.startswith("A"):
+        if not path:
             continue
         if any(_matches(path, pat) for pat in patterns):
-            changed.append(path)
+            changed.append(path)   # also when added: a new vitest.config.* decides what the gates run
+        elif status.startswith("A") and TEST_PATH.search(path):
+            if base_tests is None:
+                base_tests = _base_test_names(top, mb)
+            if os.path.basename(path) in base_tests:
+                shadowed.append(path)
         if status.startswith("D") and TEST_PATH.search(path):
             deleted.append(path)
-    return {"changed": sorted(set(changed)), "deleted_tests": sorted(set(deleted))}
+    return {"changed": sorted(set(changed)), "deleted_tests": sorted(set(deleted)),
+            "shadowed_tests": sorted(set(shadowed))}
 
 
 def protected_status(cwd: str, cfg: Optional[str]) -> Tuple[bool, str]:
@@ -569,15 +607,19 @@ def protected_status(cwd: str, cfg: Optional[str]) -> Tuple[bool, str]:
         return False, ("cannot compare this branch with origin/%s to see whether it changed protected files "
                        "or deleted tests (git fetch origin %s)" % (config_value(cfg, "base_branch"),
                                                                    config_value(cfg, "base_branch")))
-    return not (found["changed"] or found["deleted_tests"]), describe_changes(found)
+    return not any(found.values()), describe_changes(found)
 
 
 def describe_changes(found: Dict[str, List[str]]) -> str:
     parts = []
     if found["changed"]:
-        parts.append("changed protected files (guard.protected_paths): %s" % ", ".join(found["changed"]))
+        parts.append("added or changed protected files (guard.protected_paths, CI workflows): %s"
+                     % ", ".join(found["changed"]))
     if found["deleted_tests"]:
         parts.append("deleted test files: %s" % ", ".join(found["deleted_tests"]))
+    if found.get("shadowed_tests"):
+        parts.append("new test files named like an existing test (they can replace it): %s"
+                     % ", ".join(found["shadowed_tests"]))
     return "; ".join(parts)
 
 

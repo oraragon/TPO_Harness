@@ -577,7 +577,7 @@ class TestProtectedChanges(unittest.TestCase):
 
     def test_a_branch_that_changes_nothing_protected_is_clean(self):
         self.write("src/a.ts", "changed\n")
-        self.assertEqual(self.found(), {"changed": [], "deleted_tests": []})
+        self.assertEqual(self.found(), {"changed": [], "deleted_tests": [], "shadowed_tests": []})
         self.assertEqual(runlog.protected_status(self.p.wt, self.p.cfg), (True, ""))
 
     def test_editing_the_test_script_is_a_protected_change(self):          # AC1
@@ -606,7 +606,24 @@ class TestProtectedChanges(unittest.TestCase):
     def test_adding_a_test_file_is_allowed(self):                          # AC3
         self.write("tests/new.test.ts", "n\n")
         self.write("tests/test_more.py", "n\n")
-        self.assertEqual(self.found(), {"changed": [], "deleted_tests": []})
+        self.assertEqual(self.found(), {"changed": [], "deleted_tests": [], "shadowed_tests": []})
+
+    def test_a_new_config_or_workflow_file_is_a_protected_change(self):   # #34
+        self.write("conf/new.yaml", "n\n")               # matches "conf/**"
+        self.write("sub/vitest.config.mts", "n\n")       # a second runner config next to the old one
+        self.write(".github/workflows/gates.yml", "n\n")  # never listed, always protected
+        self.assertEqual(self.found()["changed"],
+                         [".github/workflows/gates.yml", "conf/new.yaml", "sub/vitest.config.mts"])
+        self.assertFalse(runlog.protected_status(self.p.wt, self.p.cfg)[0])
+
+    def test_a_new_test_with_the_name_of_an_existing_one_is_found(self):  # #34
+        self.write("other/a.test.ts", "shadow\n")
+        self.write("other/b.test.ts", "fine\n")
+        found = self.found()
+        self.assertEqual(found["shadowed_tests"], ["other/a.test.ts"])
+        ok, why = runlog.protected_status(self.p.wt, self.p.cfg)
+        self.assertFalse(ok)
+        self.assertIn("other/a.test.ts", why)
 
     def test_a_missing_base_cannot_be_compared(self):
         run(self.p.root, "update-ref", "-d", "refs/remotes/origin/main")
