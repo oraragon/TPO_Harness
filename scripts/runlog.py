@@ -526,6 +526,29 @@ def _matches(path: str, pattern: str) -> bool:
     return re.fullmatch(rx, path) is not None
 
 
+# What counts as a test in a test file, and as a way to switch one off. Rough on purpose: they compare a
+# file with its base version, so a rewrite that keeps the number of tests and skips nothing passes.
+TEST_DECL = re.compile(r"(?m)^\s*(?:(?:it|test|describe)(?:\.\w+)*\s*\(|(?:async\s+)?def\s+test\w*|func\s+Test\w*"
+                       r"|#\[test\]|@Test\b|(?:public\s+)?void\s+test\w*)")
+TEST_OFF = re.compile(r"\.(?:skip|todo)\b|\b(?:xit|xdescribe|xtest)\s*\(|@pytest\.mark\.(?:skip|xfail)|@unittest\.(?:skip|expectedFailure)"
+                      r"|\bt\.Skip\w*\(|#\[ignore\]|@Disabled\b|@Ignore\b")
+
+
+def _weakened(top: str, mb: str, path: str) -> bool:
+    """True when the test file has fewer tests than at the base, or more tests switched off."""
+    try:
+        old = subprocess.run(["git", "-C", top, "show", "%s:%s" % (mb, path)], capture_output=True, timeout=30)
+        if old.returncode != 0:
+            return False
+        before = old.stdout.decode("utf-8", "replace")
+        with open(os.path.join(top, path), "rb") as fh:
+            after = fh.read().decode("utf-8", "replace")
+    except Exception:
+        return False
+    return (len(TEST_DECL.findall(after)) < len(TEST_DECL.findall(before))
+            or len(TEST_OFF.findall(after)) > len(TEST_OFF.findall(before)))
+
+
 # Always protected, whatever the config says: the CI workflows. The server-side check (`gates.yml`) is
 # what the gates mean once the pull request exists.
 ALWAYS_PROTECTED = (".github/workflows/**",)
@@ -550,7 +573,8 @@ def protected_changes(cwd: str, cfg: str) -> Optional[Dict[str, List[str]]]:
 
     {"changed": files matching `guard.protected_paths` (or a CI workflow) that were added, modified or deleted,
      "deleted_tests": test files that were deleted,
-     "shadowed_tests": new test files with the name of a test that already exists elsewhere}.
+     "shadowed_tests": new test files with the name of a test that already exists elsewhere,
+     "weakened_tests": existing test files that now hold fewer tests or more skipped ones}.
     Adding a test with a new name never counts (a new test is the point). None when the comparison cannot be made."""
     base = config_value(cfg, "base_branch")
     top = _git(cwd, "rev-parse", "--show-toplevel")
@@ -579,7 +603,7 @@ def protected_changes(cwd: str, cfg: str) -> Optional[Dict[str, List[str]]]:
         if path:
             parts += ["A", path]
     patterns = protected_patterns(cfg) + list(ALWAYS_PROTECTED)
-    changed, deleted, shadowed = [], [], []
+    changed, deleted, shadowed, weakened = [], [], [], []
     base_tests: Optional[Dict[str, List[str]]] = None
     for status, path in zip(parts[0::2], parts[1::2]):
         if not path:
@@ -593,8 +617,10 @@ def protected_changes(cwd: str, cfg: str) -> Optional[Dict[str, List[str]]]:
                 shadowed.append(path)
         if status.startswith("D") and TEST_PATH.search(path):
             deleted.append(path)
+        if status.startswith("M") and TEST_PATH.search(path) and _weakened(top, mb, path):
+            weakened.append(path)
     return {"changed": sorted(set(changed)), "deleted_tests": sorted(set(deleted)),
-            "shadowed_tests": sorted(set(shadowed))}
+            "shadowed_tests": sorted(set(shadowed)), "weakened_tests": sorted(set(weakened))}
 
 
 def protected_status(cwd: str, cfg: Optional[str]) -> Tuple[bool, str]:
@@ -617,6 +643,9 @@ def describe_changes(found: Dict[str, List[str]]) -> str:
                      % ", ".join(found["changed"]))
     if found["deleted_tests"]:
         parts.append("deleted test files: %s" % ", ".join(found["deleted_tests"]))
+    if found.get("weakened_tests"):
+        parts.append("test files with fewer tests or more skipped ones than at the base: %s"
+                     % ", ".join(found["weakened_tests"]))
     if found.get("shadowed_tests"):
         parts.append("new test files named like an existing test (they can replace it): %s"
                      % ", ".join(found["shadowed_tests"]))

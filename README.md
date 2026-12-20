@@ -350,7 +350,7 @@ The settings you are most likely to change:
 | `limits.max_review_iterations`, `limits.max_minutes` | When a skill gives up |
 | `git.protected_branches` | Branches agents can never commit or push to |
 | `guard.deny_paths` | Folders agents can never read or write |
-| `guard.protected_paths` | Files the gates depend on (`package.json`, the test runner's config…). An unattended run that adds, modifies or deletes one, adds a test with the name of an existing one, or deletes any test file, cannot push or open a PR and ends `needs-human`; an interactive push says so when you confirm |
+| `guard.protected_paths` | Files the gates depend on (`package.json`, the test runner's config…). An unattended run that adds, modifies or deletes one, adds a test with the name of an existing one, deletes any test file, or leaves a test file with fewer tests or more skipped ones than at the base, cannot push or open a PR and ends `needs-human`; an interactive push says so when you confirm |
 
 Lists in this file may be written on one line (`[a, b]`) or as `- a` lines; a list key in any other form makes the guard refuse and name the line. There is no key to switch the gate check off (an agent could edit it); a person can set `HARNESS_REQUIRE_GATES=false` in their own Claude Code session, which never applies to unattended runs.
 
@@ -365,7 +365,7 @@ A guard hook (`scripts/guard.py`) checks every command and file access in config
 - pushing or opening a pull request before every gate has passed on exactly the files that are there now (judged by the git checkout, so `cd ../..` does not skip it);
 - writing the harness's own files: run logs and `.git/`, always; `.harness/` and `.claude/settings*`, for unattended runs and inside worktrees (in the main checkout you are asked);
 - shell structure that hides a command (`if …; then git push origin main; fi`, `{ …; }`, `! …`, a redirection in front), git aliases, `gh api` writes and `graphql`, `gh label` and `gh alias`, secrets such as `~/.ssh` and `$…_TOKEN`;
-- in an unattended run, a push or pull request from a branch that changed a file the gates depend on (`guard.protected_paths`, and always `.github/workflows/`; also when the file is new) or deleted a test, or added a test named like an existing one.
+- in an unattended run, a push or pull request from a branch that changed a file the gates depend on (`guard.protected_paths`, and always `.github/workflows/`; also when the file is new) or deleted a test, added a test named like an existing one, or left a test file with fewer tests or more skipped ones.
 
 It also asks you to confirm every `git push` and `git reset --hard`.
 

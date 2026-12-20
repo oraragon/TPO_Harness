@@ -577,7 +577,7 @@ class TestProtectedChanges(unittest.TestCase):
 
     def test_a_branch_that_changes_nothing_protected_is_clean(self):
         self.write("src/a.ts", "changed\n")
-        self.assertEqual(self.found(), {"changed": [], "deleted_tests": [], "shadowed_tests": []})
+        self.assertEqual(self.found(), {"changed": [], "deleted_tests": [], "shadowed_tests": [], "weakened_tests": []})
         self.assertEqual(runlog.protected_status(self.p.wt, self.p.cfg), (True, ""))
 
     def test_editing_the_test_script_is_a_protected_change(self):          # AC1
@@ -606,7 +606,7 @@ class TestProtectedChanges(unittest.TestCase):
     def test_adding_a_test_file_is_allowed(self):                          # AC3
         self.write("tests/new.test.ts", "n\n")
         self.write("tests/test_more.py", "n\n")
-        self.assertEqual(self.found(), {"changed": [], "deleted_tests": [], "shadowed_tests": []})
+        self.assertEqual(self.found(), {"changed": [], "deleted_tests": [], "shadowed_tests": [], "weakened_tests": []})
 
     def test_a_new_config_or_workflow_file_is_a_protected_change(self):   # #34
         self.write("conf/new.yaml", "n\n")               # matches "conf/**"
@@ -624,6 +624,27 @@ class TestProtectedChanges(unittest.TestCase):
         ok, why = runlog.protected_status(self.p.wt, self.p.cfg)
         self.assertFalse(ok)
         self.assertIn("other/a.test.ts", why)
+
+    def test_weakening_an_existing_test_is_found(self):                    # #35
+        self.write("tests/a.test.ts", "it('a', () => {});\nit('b', () => {});\n")
+        run(self.p.wt, "add", "-A")
+        run(self.p.wt, "commit", "-q", "-m", "two tests")
+        run(self.p.root, "update-ref", "refs/remotes/origin/main", "feat/foo")   # the base has two tests
+        self.write("tests/a.test.ts", "it('a', () => {});\n")                    # one removed
+        self.assertEqual(self.found()["weakened_tests"], ["tests/a.test.ts"])
+        self.write("tests/a.test.ts", "it('a', () => {});\nit.skip('b', () => {});\n")   # one switched off
+        self.assertEqual(self.found()["weakened_tests"], ["tests/a.test.ts"])
+        self.write("tests/a.test.ts", "@pytest.mark.skip\ndef test_b(): pass\n")
+        self.assertEqual(self.found()["weakened_tests"], ["tests/a.test.ts"])
+        ok, why = runlog.protected_status(self.p.wt, self.p.cfg)
+        self.assertFalse(ok)
+        self.assertIn("tests/a.test.ts", why)
+
+    def test_changing_or_adding_tests_in_an_existing_file_is_allowed(self):   # #35
+        self.write("tests/a.test.ts", "it('a', () => { expect(1).toBe(1); });\n")
+        self.assertEqual(self.found()["weakened_tests"], [])
+        self.write("tests/a.test.ts", "it('a', () => {});\nit('more', () => {});\n")
+        self.assertEqual(self.found()["weakened_tests"], [])
 
     def test_a_missing_base_cannot_be_compared(self):
         run(self.p.root, "update-ref", "-d", "refs/remotes/origin/main")

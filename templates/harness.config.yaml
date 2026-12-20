@@ -69,7 +69,10 @@ guard:
   # or open a PR and ends needs-human; interactively the push prompt names the files.
   # A new file counts too (a second vitest.config.* decides what the gates run). Always protected,
   # listed or not: .github/workflows/**, deleting a test file, and adding a test with the name of an
-  # existing one (it can replace it). Example for a Node project:
+  # existing one (it can replace it), and leaving an existing test file with fewer tests or more
+  # skipped ones than at the base (a rough count of it/test/def test_/func Test, .skip, xit,
+  # @pytest.mark.skip...). Rewriting what a test checks is not seen: that is the reviewer's job.
+  # Example for a Node project:
   # protected_paths: [package.json, vitest.config.*, tsconfig*.json, "tests/**"]
   protected_paths: []
   # Before `git push` and `gh pr create` from a harness worktree, the guard checks

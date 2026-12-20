@@ -32,5 +32,5 @@ guard:
   deny_paths: []
   # Files the gates depend on. A run that adds, modifies or deletes one cannot push (unattended) or
   # makes the push prompt say so. Deleting a test file counts too, whatever this list says.
-  # Add "tests/**" to protect existing tests from edits as well. One-line flow list.
+  # Add "tests/**" to refuse every edit of an existing test, not only the ones that remove or skip tests. One-line flow list.
   protected_paths: [package.json, package-lock.json, vite.config.*, vitest.config.*, tsconfig*.json, eslint.config.*]
