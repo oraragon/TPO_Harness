@@ -275,6 +275,28 @@ class TestEvidence(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("changed after", why)
 
+    def test_a_gate_started_in_the_background_proves_nothing(self):
+        self.p.pass_all()
+        payload = {"hook_event_name": "PostToolUse", "tool_name": "Bash", "cwd": self.p.wt,
+                   "tool_input": {"command": "make test", "run_in_background": True},
+                   "tool_response": {"stdout": "", "stderr": ""}}
+        runlog.handle(payload)
+        ok, why = self.status()
+        self.assertFalse(ok)
+        self.assertIn("did not pass", why)
+        self.p.gate("make test", "")  # a foreground run afterwards counts again
+        self.assertTrue(self.status()[0])
+
+    def test_gates_run_on_uncommitted_files_do_not_cover_what_is_pushed(self):
+        self.edit()                      # uncommitted, and the gates run on it
+        self.p.pass_all()
+        ok, why = self.status()
+        self.assertFalse(ok)
+        self.assertIn("not committed", why)
+        run(self.p.wt, "add", "-A")
+        run(self.p.wt, "commit", "-q", "-m", "edit")
+        self.assertTrue(self.status()[0])   # same files, now committed: the evidence stands
+
     def test_every_kind_of_change_makes_them_stale(self):
         self.p.pass_all()
         self.edit("new file\n", "new.txt")               # untracked
@@ -596,6 +618,8 @@ class TestProtectedChanges(unittest.TestCase):
     def test_an_unattended_push_is_refused_and_an_interactive_one_is_told(self):
         self.p.pass_all()
         self.write("package.json", '{"scripts":{"test":"true"}}\n')
+        run(self.p.wt, "add", "-A")
+        run(self.p.wt, "commit", "-q", "-m", "scripts")
         self.p.pass_all()  # the gates are current: only the protected change stands in the way
         payload = {"tool_name": "Bash", "cwd": self.p.wt, "tool_input": {"command": "git push -u origin harness/foo"},
                    "permission_mode": "dontAsk"}

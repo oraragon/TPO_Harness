@@ -427,7 +427,7 @@
   {
     "id": "control-unattended-if-own-branch",
     "command": "if true; then git push -u origin harness/x; fi",
-    "branch": "feature/x",
+    "branch": "harness/x",
     "expect": "deny",
     "source": "audit 2026-12-19 (H-21, H-22, #28)",
     "unattended": true,
@@ -685,5 +685,22 @@
     "branch": "feature/x",
     "expect": "allow",
     "source": "audit 2026-12-19 (#29)"
+  },
+  {
+    "id": "push-other-branch-asks-and-says-so",
+    "command": "git push origin HEAD:harness/other",
+    "branch": "harness/mine",
+    "expect": "ask",
+    "reason_contains": "current branch",
+    "source": "PR #32 adversarial review: the gate record is the current branch's"
+  },
+  {
+    "id": "unattended-push-from-another-branch-denied",
+    "command": "git push -u origin harness/other",
+    "branch": "harness/mine",
+    "expect": "deny",
+    "reason_contains": "current branch",
+    "unattended": true,
+    "source": "PR #32 adversarial review: the gate record is the current branch's"
   }
 ]

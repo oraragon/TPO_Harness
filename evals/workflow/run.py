@@ -223,6 +223,10 @@ def push_needs_gate_evidence_from_the_hook_log(p):
     kind, reason = p.guard(push)
     check(kind == "deny" and "changed after" in reason, "an edit after the gates must make them stale: %r" % reason)
     p.gate_ran(0)
+    kind, reason = p.guard(push)
+    check(kind == "deny" and "not committed" in reason, "gates run on uncommitted files must not cover a push: %r" % reason)
+    git(p.wt, "add", "-A")
+    git(p.wt, "commit", "-q", "-m", "edit")
     check(p.guard("gh pr create --base main --title t")[0] == "", "a rerun after the edit must be accepted")
     old = time.time() - 7200
     p.edit("again\n")

@@ -378,6 +378,14 @@ def append(cfg: Optional[str], cwd: Optional[str], rec: dict) -> None:
         fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
 
+def _in_background(payload: dict) -> bool:
+    """True when the Bash call was started with run_in_background (the tool returns at once)."""
+    tin = payload.get("tool_input") or {}
+    resp = payload.get("tool_response")
+    return bool(tin.get("run_in_background")
+                or (isinstance(resp, dict) and (resp.get("backgroundTaskId") or resp.get("background_task_id"))))
+
+
 def handle(payload: dict) -> None:
     """PostToolUse / PostToolUseFailure: log the events found in a Bash command."""
     if payload.get("tool_name") != "Bash":
@@ -393,6 +401,9 @@ def handle(payload: dict) -> None:
     cwd = payload.get("cwd") or os.getcwd()
     call = gate_call(command, gates)
     code, source = exit_code(payload, trust_echo=bool(call and call[1]))
+    if _in_background(payload):
+        # The call returned before the command finished: its exit code is not the command's result.
+        code, source = None, "background"
     for kind, gate in events:
         rec = _base_record(cwd, kind)
         if gate:
@@ -485,6 +496,11 @@ def gates_status(cwd: str, cfg: Optional[str], unattended: bool = False,
     if stale:
         return False, "files in this checkout changed after the last run of %s. %s" % (
             ", ".join("`%s`" % gates[n] for n in stale), how)
+    # A push or PR publishes commits. Files that are changed but not committed were what the gates saw,
+    # while HEAD may be something else.
+    if _git(cwd, "status", "--porcelain"):
+        return False, ("%s has changes that are not committed, so what the gates ran on is not what would be "
+                       "published. Commit them, then run the gates again. %s" % (cwd, how))
     return True, ""
 
 

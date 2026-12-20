@@ -4,6 +4,7 @@ Each case is (command, branch). `branch` is the fake current git branch.
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -229,8 +230,29 @@ class TestUnattendedPush(unittest.TestCase):
         with mock.patch.dict(os.environ, {"HARNESS_UNATTENDED": variable} if variable else {}):
             if not variable:
                 os.environ.pop("HARNESS_UNATTENDED", None)
-            return guard.decide_full(payload, branch_fn=lambda _cwd: F, protected=guard.DEFAULT_PROTECTED,
+            m = re.search(r"harness/[\w-]+", cmd)
+            branch = m.group(0) if m else F  # the branch the session is on: the one the command pushes
+            return guard.decide_full(payload, branch_fn=lambda _cwd: branch, protected=guard.DEFAULT_PROTECTED,
                                      gate_check=lambda _cwd: (gates, "no gate run"), branch_prefix=prefix)
+
+    def test_another_branch_than_the_current_one_is_refused(self):
+        # the gate record is the current branch's; `git push origin harness/other` would skip it
+        payload = {"tool_name": "Bash", "tool_input": {"command": "git push -u origin harness/other"},
+                   "cwd": "/work/repo", "permission_mode": "dontAsk"}
+        with mock.patch.dict(os.environ, {"HARNESS_UNATTENDED": "1"}):
+            kind, reason = guard.decide_full(payload, branch_fn=lambda _c: "harness/mine",
+                                             protected=guard.DEFAULT_PROTECTED, branch_prefix="harness/",
+                                             gate_check=lambda _c: (True, ""))
+        self.assertEqual(kind, "deny")
+        self.assertIn("current branch", reason)
+        # interactively the prompt says so
+        payload.pop("permission_mode")
+        payload["tool_input"]["command"] = "git push origin HEAD:harness/other"
+        kind, reason = guard.decide_full(payload, branch_fn=lambda _c: "harness/mine",
+                                         protected=guard.DEFAULT_PROTECTED, branch_prefix="harness/",
+                                         gate_check=lambda _c: (True, ""))
+        self.assertEqual(kind, "ask")
+        self.assertIn("current branch", reason)
 
     def test_prefix_branches_pass_without_a_prompt(self):
         for cmd in UNATTENDED_PUSH:
@@ -562,7 +584,8 @@ class TestShellStructure(unittest.TestCase):
                 payload = {"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": "/work/repo",
                            "permission_mode": "dontAsk"}
                 with mock.patch.dict(os.environ, {"HARNESS_UNATTENDED": "1"}):
-                    kind, reason = guard.decide_full(payload, branch_fn=lambda _c: F, protected=guard.DEFAULT_PROTECTED,
+                    kind, reason = guard.decide_full(payload, branch_fn=lambda _c: "harness/x",
+                                                     protected=guard.DEFAULT_PROTECTED,
                                                      branch_prefix="harness/", gate_check=lambda _c: (True, ""))
                 self.assertEqual(kind, "deny")
                 self.assertIn("control flow", reason)

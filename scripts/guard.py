@@ -521,6 +521,24 @@ def require_unchanged_gates(ctx: Ctx, cwd: str) -> None:
     ctx.asks.append("this branch %s; check that no test was weakened" % reason)
 
 
+def require_own_branch(specs: List[str], ctx: Ctx, cwd: str, strict: bool) -> None:
+    """The gate record is the current branch's. A push of another branch (`git push origin harness/other`,
+    `HEAD:harness/other`, `other:harness/other`) would publish commits no gate has seen."""
+    cur = ctx.branch_fn(cwd) or ""
+    for spec in without_redirects(specs):
+        src, _, dst = spec.partition(":")
+        dst = dst or src
+        for prefix in ("refs/heads/",):
+            src = src[len(prefix):] if src.startswith(prefix) else src
+            dst = dst[len(prefix):] if dst.startswith(prefix) else dst
+        if dst == "HEAD" or (dst == cur and src in ("HEAD", cur, "")):
+            continue
+        msg = "pushes '%s' (from '%s'), not the current branch '%s'; gates were checked for the current branch only" % (dst, src, cur)
+        if strict:
+            raise Deny("git push " + msg)
+        ctx.asks.append("git push " + msg)
+
+
 def require_unattended_push(global_args: List[str], rest: List[str], ctx: Ctx) -> None:
     """Allow only `git [-C dir] push [-u] origin <branch_prefix>name` when no one can answer a prompt.
 
@@ -682,7 +700,9 @@ def git_rule(args: List[str], ctx: Ctx, depth: int = 0) -> None:
             raise Deny("current branch is protected; push from a feature branch and open a PR")
         if ctx.unattended:
             require_unattended_push(global_args, rest, ctx)
+            require_own_branch(specs, ctx, cwd, True)
         else:
+            require_own_branch(specs, ctx, cwd, False)
             ctx.asks.append("git push publishes your commits to the remote; confirm")
         if not _has_flag(flags, "--dry-run", "n"):
             require_gate_evidence(ctx, cwd)
