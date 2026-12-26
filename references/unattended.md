@@ -62,13 +62,13 @@ Every field is present; what does not apply is `null`, `{}` or `[]`. The exact r
 | `skill` | `feature`, `fix` or `cleanup` |
 | `issue` | The issue's number, or `null` |
 | `status` | `pr_opened`, `auto_merge_queued`, `needs-human`, `failed` or `refused` |
-| `reason` | `null` when a PR was opened or queued; otherwise one of `unclear`, `too-large`, `not-ready`, `limit-iterations`, `limit-minutes`, `gates-red`, `blockers`, `guard-denied`, `exists`, `error` |
+| `reason` | `null` when a PR was opened or queued; otherwise one of `unclear`, `too-large`, `not-ready`, `limit-iterations`, `limit-minutes`, `gates-red`, `blockers`, `protected-change`, `guard-denied`, `exists`, `error` |
 | `pr_url`, `branch` | As created, or `null` |
 | `worktree` | `.claude/worktrees/<slug>`, or `null` |
 | `gates` | `test`, `lint`, `build`, `typecheck`, each `passed`, `failed` or `not configured` (not in the config). Leave out a gate that is configured but did not run; `{}` when none ran. Never report a gate you did not run as `passed` |
-| `iterations`, `minutes` | Numbers; `0` if the work did not start. An iteration is a round of *fixing* (blocking findings or a red gate, then the implementer, then a new review); the first review and the first run of the gates do not count, so a run that passes both at once has `iterations: 0` |
+| `iterations`, `minutes` | Numbers (once the run started its clock with `state.py`, `result.py` replaces them with that script's count); `0` if the work did not start. An iteration is a round of *fixing* (blocking findings or a red gate, then the implementer, then a new review); the first review and the first run of the gates do not count, so a run that passes both at once has `iterations: 0` |
 | `acceptance` | `{"AC1": "met"}`, with `met`, `not met` or `manual check pending` |
 | `blockers` | Open blocking findings, one string each |
 | `followups` | Drafts of issues for what was not fixed, each with `label` (`harness:bug`, `harness:feature`, `harness:idea`), `title` and `body`. Drafts only: create nothing |
 | `approval` | `{"via": "agent-ready"}`, or `null` when there is none |
-| `run_log` | `.claude/worktrees/<slug>.run.jsonl`, or `null` |
+| `run_log` | `.git/harness/<slug>.run.jsonl` of the main checkout, or `null` |

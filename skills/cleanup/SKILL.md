@@ -34,7 +34,7 @@ Run `git worktree list --porcelain` and keep the entries under `.claude/worktree
 - whether the branch tip is merged: `git merge-base --is-ancestor <branch> origin/<git.base_branch>` (exit 0 means merged, exit 1 means not merged and is an answer, not an error; run it as `<command>; echo "exit $?"` so it is not shown as a failure);
 - the pull request, read-only: `gh pr list --head <branch> --state all --json number,state,mergedAt,headRefOid,url`.
 
-Also list plan files `.claude/worktrees/*.plan.md` and run logs `.claude/worktrees/*.run.jsonl` (names only) that have no worktree with the same slug. A run log is the plugin's record of a session's gates, commits, pushes and refusals; `.claude/worktrees/_main.run.jsonl` belongs to no worktree and is never removed by this skill.
+Also list plan files `.claude/worktrees/*.plan.md` and run logs `.git/harness/*.run.jsonl` (names only) that have no worktree with the same slug. A run log is the plugin's record of a session's gates, commits, pushes and refusals; `.git/harness/_main.run.jsonl` belongs to no worktree and is never removed by this skill.
 
 ## 2. Classify
 
@@ -53,7 +53,7 @@ For each approved item, in this order, one call each:
 
 1. `git worktree remove <path>` with no `--force`. If git refuses, report why and leave the item.
 2. `git branch -d <branch>`. If git says the branch is not fully merged but the pull request is MERGED (a squash or rebase merge), you may use `git branch -D <branch>` **only** when `git rev-parse <branch>` equals the pull request's `headRefOid` and the user approved that item. The harness guard then asks the user to confirm the command once more; that prompt is expected. If it is declined, leave the branch and report it. Otherwise leave the branch and report it.
-3. Delete `.claude/worktrees/<slug>.plan.md` and `.claude/worktrees/<slug>.run.jsonl` with `rm` on those exact paths, if they exist and the user did not ask to keep the log. Approved orphan plan files and run logs are deleted the same way.
+3. Delete `.claude/worktrees/<slug>.plan.md` and `.git/harness/<slug>.run.jsonl` with `rm` on those exact paths, if they exist and the user did not ask to keep the log. The guard asks you to confirm each log deletion; that is intended, the log is evidence. Approved orphan plan files and run logs are deleted the same way.
 
 When all are done, run `git worktree prune`.
 

@@ -22,6 +22,7 @@ from typing import List, Optional
 
 import guard
 import runlog
+import state
 
 SCHEMA = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "references", "result.schema.json")
 MARKER = "<!-- harness-result -->"
@@ -111,6 +112,17 @@ def write(draft: str) -> int:
     root, _, _ = runlog.locate(cwd, guard.find_config({"cwd": cwd}))
     if not root:
         return refuse("no harness project here (.harness/config.yaml not found)", 1)
+    # The clock and the round counter belong to state.py, not to the draft: a run that started its clock
+    # reports the minutes and iterations that script counted, and cannot report success past a limit.
+    current = state.status(root, slug_of(data), os.path.join(root, ".harness", "config.yaml"))
+    if current:
+        if data["status"] in runlog.SUCCESS and current["stop"]:
+            return refuse("state.py says this run is past its limit (%s: %s of %s minutes, %s of %s rounds), so it "
+                          "cannot end as %s: write needs-human with reason %s" % (
+                              current["stop"], current["minutes"], current["max_minutes"], current["iterations"],
+                              current["max_iterations"], data["status"], current["stop"]))
+        data["minutes"] = int(round(current["minutes"]))
+        data["iterations"] = current["iterations"]
     folder = os.path.join(root, ".claude", "worktrees")
     target = os.path.join(folder, slug_of(data) + ".result.json")
     try:

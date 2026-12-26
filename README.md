@@ -6,7 +6,7 @@ A Claude Code plugin that lets AI agents take work from an idea to a pull reques
 - **Agents do** the writing, testing and reviewing, each task in its own git worktree.
 - **"Done" is proven**, not claimed: your project's tests must pass and an independent read-only reviewer must find no blockers.
 
-> **Status:** v0.3.1, in pilot use on two private projects. Expect changes. See the [changelog](CHANGELOG.md).
+> **Status:** v0.5.0, in pilot use on two private projects. Expect changes. See the [changelog](CHANGELOG.md).
 
 An **unattended mode**, for runs started by another program, is being built: so far only `/harness:feature` supports it ([design](docs/DESIGN.md#9a-unattended-mode-decided-2026-12-14-being-built)). It does not change interactive use: when you run the skills yourself, you still approve every plan and merge every pull request.
 
@@ -27,7 +27,7 @@ An **unattended mode**, for runs started by another program, is being built: so 
 
 | You need | Why |
 |---|---|
-| Claude Code | The harness is a plugin for it |
+| Claude Code | The harness is a plugin for it. Developed and tried with 2.1.346. The guard hook uses `"onFailure": "block"` and a 30-second `timeout`; the oldest version that supports both has not been determined, so use a current release and check with `claude plugin validate .` if hooks seem not to run |
 | A project on GitHub with **Issues enabled** | PRDs and bugs are issues; every change is a pull request |
 | `gh` installed, logged in, with **write** access to the repository | The skills read issues and open pull requests with it |
 | `git` and Python 3.9+ | Worktrees, and the harness scripts (no packages to install) |
@@ -270,13 +270,14 @@ Lists finished worktrees and their local branches, asks, and removes only what y
 For a new game, a script creates the whole project, ready for the harness, without a model. Run it from a clone of this repository, in the folder that should hold the project:
 
 ```
-python3 <harness>/scripts/scaffold.py --stack vite-ts-game --name lab-game-x [--owner <account>]
+python3 <harness>/scripts/scaffold.py --stack vite-ts-game --name lab-game-x [--owner <account>] [--factory-account <login>]
 ```
 
 - **What you get:** a private GitHub repository with the harness labels, `main` and `development`, and a local checkout on `development` with the config, the permissions and passing gates. Pull requests target `development`, which like `main` takes no direct commit or push from an agent; `main` stays the default branch.
 - **Stack:** `vite-ts-game` (Vite, TypeScript and Vitest, a 390x844 portrait screen, empty: no demo or buttons, the first issue builds the base screen). It is the only one, and needs Node 20.19 or 22.12 or later.
 - **Choosing a stack:** `scaffold.py --list` prints every stack as JSON (name, `description` from its `stack.json`, gates) and changes nothing. A new stack is a folder in `templates/stacks/` with a `stack.json` that has a `description`.
-- **Options:** `--dir` (where to create it), `--author-name` and `--author-email` (default: your git identity), and `--headless-profile`, which also writes the [unattended](#unattended-runs) profile and leaves out the `ask` rule for `git push`.
+- **Server-side gate (#13):** once the repository exists the script also commits `.github/workflows/gates.yml` (the check `gates`: the config's gates, on pull requests into `development`), creates a ruleset on `main` (pull request with one approval, no force push, no delete: only the owner merges) and one on `development` (pull request, checks `gates` and `harness/review`, linear history, no direct or force push, no delete), and turns on "Allow auto-merge" with squash only and branch deletion after merge. The owner's role may bypass either ruleset only inside a pull request; the factory account is never a bypass actor. It reads everything back. The `harness/review` check is not posted by anything yet, so until it is, only the owner can merge into `development` (by bypass). **A private repository on GitHub's free plan cannot have rulesets:** the scaffold still succeeds, `protection` in its summary says what was not applied and why, `auto_merge_ready` is `false` and auto-merge stays off.
+- **Options:** `--factory-account <login>` (that account gets write access, as the identity of unattended runs; accepting its invitation is up to it), `--dir` (where to create it), `--author-name` and `--author-email` (default: your git identity), and `--headless-profile`, which also writes the [unattended](#unattended-runs) profile and leaves out the `ask` rule for `git push`.
 - **Output:** one JSON summary. It exits 1 on any failure and says whether a repository was left behind (`repo_created`). Nothing is created on GitHub until the gates pass, and it never touches a repository or folder that exists.
 - That protection is the guard's and the permission rules': GitHub does not enforce it, and it has been tried with the real `npm` and a stand-in for GitHub.
 
@@ -317,6 +318,7 @@ HARNESS_UNATTENDED=1 claude -p "/harness:feature --unattended 12" \
 - `--max-budget-usd` (the amount is an example) caps what one run may spend. A run cut off by it, or by a usage limit, ends with `is_error` in `claude`'s own output and may write no result file: treat a missing result as a failed run.
 - The profile sets `"defaultMode": "dontAsk"`, so `--settings` alone puts the run in that mode (checked in a real run: the hook receives `permission_mode: dontAsk`). Keep the flag anyway. Before it creates a worktree the run proves the guard sees unattended mode, and stops with `refused` / `not-ready` if it does not.
 - Without `HARNESS_UNATTENDED=1`, `--unattended` stops with a message and does nothing.
+- The clock and the round count are kept by `scripts/state.py`, not by the model: `limits.max_minutes` and `limits.max_review_iterations` stop the run as `needs-human` (`limit-minutes`, `limit-iterations`) when it says so, and the result's `minutes` and `iterations` come from it. A run that changed a protected file or deleted a test ends `needs-human` with the reason `protected-change`. Shell control flow (`if`, `for`, `{ }`, `!`) is refused.
 - The commit identity comes from the profile's `env`, so the commit rule is `git commit -m *` with nothing before `commit`. In an unattended run the guard also refuses git options that can run a program (`-c` with keys other than `user.name`/`user.email`, `--exec-path`, `--git-dir`, `--work-tree`, `--config-env`) and the `GIT_CONFIG_*` and `GIT_EXEC_PATH` variables.
 - Nobody can answer a prompt, so whatever the profile and the project's settings do not allow is refused.
 - A `--settings` file is added to the project's settings, and an `ask` rule wins over an `allow` rule. `init` therefore removes `Bash(git push *)` from the `ask` list of a project that gets the profile, and the guard asks before each push instead. In a session without the plugin, such a project no longer asks.
@@ -348,6 +350,9 @@ The settings you are most likely to change:
 | `limits.max_review_iterations`, `limits.max_minutes` | When a skill gives up |
 | `git.protected_branches` | Branches agents can never commit or push to |
 | `guard.deny_paths` | Folders agents can never read or write |
+| `guard.protected_paths` | Files the gates depend on (`package.json`, the test runner's config…). An unattended run that adds, modifies or deletes one, adds a test with the name of an existing one, deletes any test file, or leaves a test file with fewer tests or more skipped ones than at the base, cannot push or open a PR and ends `needs-human`; an interactive push says so when you confirm |
+
+Lists in this file may be written on one line (`[a, b]`) or as `- a` lines; a list key in any other form makes the guard refuse and name the line. There is no key to switch the gate check off (an agent could edit it); a person can set `HARNESS_REQUIRE_GATES=false` in their own Claude Code session, which never applies to unattended runs.
 
 ## Safety
 
@@ -357,13 +362,16 @@ A guard hook (`scripts/guard.py`) checks every command and file access in config
 - force pushes, and commits, merges or pushes on protected branches;
 - `rm -rf`, deploy and publish commands, destructive database commands;
 - reading `.env` files or anything in `deny_paths`, or printing environment variables with `printenv` (except `HARNESS_UNATTENDED`) or with an `env` that runs no command;
-- pushing or opening a pull request before every gate has passed on the latest changes.
+- pushing or opening a pull request before every gate has passed on exactly the files that are there now (judged by the git checkout, so `cd ../..` does not skip it);
+- writing the harness's own files: run logs and `.git/`, always; `.harness/` and `.claude/settings*`, for unattended runs and inside worktrees (in the main checkout you are asked);
+- shell structure that hides a command (`if …; then git push origin main; fi`, `{ …; }`, `! …`, a redirection in front), git aliases, `gh api` writes and `graphql`, `gh label` and `gh alias`, secrets such as `~/.ssh` and `$…_TOKEN`;
+- in an unattended run, a push or pull request from a branch that changed a file the gates depend on (`guard.protected_paths`, and always `.github/workflows/`; also when the file is new) or deleted a test, added a test named like an existing one, or left a test file with fewer tests or more skipped ones.
 
-It also asks you to confirm every `git push`.
+It also asks you to confirm every `git push` and `git reset --hard`.
 
 **Know its limits.** It is a local safety net against mistakes, not a security boundary: it cannot see what a script does once run, and it does not apply to sessions without the plugin. For a real merge gate, turn on branch protection on GitHub. The harness also does not limit spending: set that limit in your Anthropic account, and for unattended runs with `--max-budget-usd`. To report a way around the guard, see [SECURITY.md](SECURITY.md).
 
-Each run keeps a log of its gate runs, commits, pushes and refusals in `.claude/worktrees/<name>.run.jsonl`.
+Each run keeps a log of its gate runs, commits, pushes and refusals in `.git/harness/<name>.run.jsonl`, inside `.git` so it is never committed. Only the plugin's hook writes it, and the guard refuses an agent that tries (it also refuses writes to `.git/`, `.harness/` and `.claude/settings*`; in the main checkout a person is asked to confirm). A gate counts when it is its own Bash call and the files are exactly as they were when it ran.
 
 ## Working on the harness
 
@@ -374,7 +382,7 @@ Open this repository only to change the harness itself.
 | `skills/` | The seven skills |
 | `agents/` | `implementer` and `reviewer` |
 | `hooks/` | Wires the guard and the run log |
-| `scripts/` | `guard.py`, `runlog.py`, `issues.py`, `result.py`, `scaffold.py` |
+| `scripts/` | `guard.py`, `runlog.py`, `issues.py`, `result.py`, `state.py`, `scaffold.py` |
 | `templates/` | Files copied into projects |
 | `references/` | Instructions shared by several skills |
 | `tests/` | Tests of the scripts and of the permission templates |
@@ -388,7 +396,9 @@ python3 evals/workflow/run.py                 # the workflow scenarios alone, as
 claude plugin validate .
 ```
 
-To release a change, raise `version` in `.claude-plugin/plugin.json`. Users who installed from GitHub do not receive new commits while the version stays the same.
+A pull request runs the first three on GitHub (the `test` check, `.github/workflows/test.yml`, on Python 3.9 and 3.13). `claude plugin validate .` is not run there: do it by hand before a release.
+
+To release a change, raise `version` in `.claude-plugin/plugin.json` and `CHANGELOG.md`, and tag the merge commit with that number and no prefix (`git tag 0.5.0`, as `0.3.1` is). Users who installed from GitHub do not receive new commits while the version stays the same.
 
 ## Roadmap
 

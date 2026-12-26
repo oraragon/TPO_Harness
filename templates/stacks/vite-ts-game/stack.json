@@ -1,6 +1,10 @@
 {
   "description": "Browser game for mobile, 2D, portrait 390x844: Vite, TypeScript and Vitest, no UI framework, starts empty. For any web game whatever its genre; libraries (canvas, Phaser...) come with the first issue.",
-  "gates": {"test": "npm test", "typecheck": "npx tsc --noEmit"},
+  "gates": {
+    "test": "npm test",
+    "typecheck": "npx tsc --noEmit"
+  },
   "test_file": "npm test --",
-  "branch_prefix": "harness/"
+  "branch_prefix": "harness/",
+  "ci_setup": "      - uses: actions/setup-node@v4\n        with:\n          node-version: 22\n      - run: npm ci --no-audit --no-fund\n"
 }

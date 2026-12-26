@@ -64,8 +64,23 @@ guard:
   # and Glob are denied when they point inside (case-insensitive, whole path
   # components). One-line flow list, exactly this form. Example: [private-data]
   deny_paths: []
+  # Files the gates depend on (patterns: no `/` matches the file name anywhere, `**` spans
+  # folders). One-line flow list. An unattended run that adds, modifies or deletes one cannot push
+  # or open a PR and ends needs-human; interactively the push prompt names the files.
+  # A new file counts too (a second vitest.config.* decides what the gates run). Always protected,
+  # listed or not: .github/workflows/**, deleting a test file, and adding a test with the name of an
+  # existing one (it can replace it), and leaving an existing test file with fewer tests or more
+  # skipped ones than at the base (a rough count of it/test/def test_/func Test, .skip, xit,
+  # @pytest.mark.skip...). Rewriting what a test checks is not seen: that is the reviewer's job.
+  # Example for a Node project:
+  # protected_paths: [package.json, vitest.config.*, tsconfig*.json, "tests/**"]
+  protected_paths: []
   # Before `git push` and `gh pr create` from a harness worktree, the guard checks
-  # the run log (.claude/worktrees/<slug>.run.jsonl, written by the plugin's hook)
-  # for a passing run of every gate in `gates:` after the last change to the
-  # branch's files. On by default; false switches the check off.
-  # require_gates: true
+  # the run log (.git/harness/<slug>.run.jsonl, written by the plugin's hook, never
+  # by an agent) for a passing run of every gate in `gates:` on exactly the files
+  # the worktree has now. There is no switch for it in this file: an agent could
+  # edit it. A person can set HARNESS_REQUIRE_GATES=false in the environment of
+  # their own Claude Code session; it never applies to unattended runs.
+  # A gate counts only as its own Bash call: the command as written, or the
+  # skills' `out=$(<gate> 2>&1); code=$?; echo "$out" | tail -n 15; echo "exit $code"`.
+  # Files a gate writes that git does not ignore make the evidence stale: ignore them.

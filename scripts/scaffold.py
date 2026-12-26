@@ -2,6 +2,7 @@
 """Create a new project that is ready for the harness: the same result every time, with no model.
 
     scaffold.py --stack vite-ts-game --name lab-game-x [--owner ACCOUNT] [--dir PARENT]
+                [--factory-account LOGIN]
     scaffold.py --list
 
 --list prints the stacks as JSON (name, description, gates) and changes nothing,
@@ -10,6 +11,11 @@ so whoever picks a stack reads the choices from here, not from memory.
 Writes the project in PARENT/NAME (default: here), installs its locked
 dependencies and runs its gates. Only then does it create the private GitHub
 repository, push `main` and `development`, and create the harness labels.
+Then it makes the repository ready for unattended auto-merge into `development`: rulesets
+on `main` and `development`, "Allow auto-merge" (squash only, branches deleted after merge) and,
+with --factory-account, write access for that login (never a bypass actor). A private
+repository on GitHub's free plan cannot have rulesets: that is reported in `protection`, the
+scaffold still succeeds, and auto-merge is then NOT switched on (it needs the server-side gate).
 Prints one JSON summary on stdout and exits 1 on any failure; the summary says
 whether a repository was left behind. Stdlib only.
 """
@@ -34,10 +40,10 @@ class Failed(Exception):
     pass
 
 
-def run(args, cwd, what=None, timeout=600):
+def run(args, cwd, what=None, timeout=600, stdin=None):
     """The output of a command that must succeed."""
     try:
-        done = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+        done = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=timeout, input=stdin)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise Failed("%s: %s" % (what or " ".join(args), exc))
     if done.returncode != 0:
@@ -154,6 +160,8 @@ def generate(args, stack, author, path):
     write(os.path.join(path, ".harness", "config.yaml"), config)
     section = re.sub(r"\n<!--.*?-->\n", "", read(TEMPLATES, "CLAUDE.md"), flags=re.S)
     write(os.path.join(path, "CLAUDE.md"), fill(read(source, "CLAUDE.md"), values) + "\n" + section)
+    write(os.path.join(path, ".github", "workflows", "gates.yml"),
+          read(TEMPLATES, "workflows", "gates.yml").replace("{{setup}}", stack["ci_setup"].rstrip("\n")))
     settings = project_settings(args.headless_profile)
     write(os.path.join(path, ".claude", "settings.json"), json.dumps(settings, indent=2) + "\n")
     if args.headless_profile:
@@ -173,7 +181,8 @@ def commit(args, author, path):
     run(["git", "init", "-q", "-b", "main"], path)
     run(["git", "add", "-A"], path)
     tracked = run(["git", "ls-files"], path).splitlines()
-    ignored = [p for p in (".harness/config.yaml", ".claude/settings.json", "CLAUDE.md", "package-lock.json")
+    ignored = [p for p in (".harness/config.yaml", ".claude/settings.json", "CLAUDE.md", "package-lock.json",
+                           ".github/workflows/gates.yml")
                if p not in tracked]
     if ignored:
         raise Failed("your git ignore rules leave out %s" % ", ".join(ignored))
@@ -203,6 +212,85 @@ def publish(path, result):
     run([sys.executable, os.path.join(ROOT, "scripts", "issues.py"), "labels"], path, "creating the labels")
 
 
+def pull_request_rule(approvals):
+    return {"type": "pull_request", "parameters": {
+        "required_approving_review_count": approvals, "dismiss_stale_reviews_on_push": True,
+        "require_code_owner_review": False, "require_last_push_approval": False,
+        "required_review_thread_resolution": False}}
+
+
+# Repository role 5 is "admin": the owner. A bypass is allowed only inside a pull request, never as a direct push.
+OWNER_BYPASS = [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request"}]
+
+
+def rulesets():
+    """The two rulesets. `main`: a pull request with one approval is needed, no force push, no delete, so a
+    factory account (write access, no bypass) cannot merge into it; only the owner approves or bypasses.
+    `development`: a pull request whose checks `gates` and `harness/review` passed, linear history, no direct
+    push, no force push, no delete; the factory account may let auto-merge land it once they pass. The owner
+    may bypass inside a pull request, so a project is never stuck if the `harness/review` check is missing."""
+    def ref(name):
+        return {"ref_name": {"include": ["refs/heads/" + name], "exclude": []}}
+    return [
+        {"name": "main: owner merges", "target": "branch", "enforcement": "active", "conditions": ref("main"),
+         "bypass_actors": OWNER_BYPASS,
+         "rules": [{"type": "deletion"}, {"type": "non_fast_forward"}, pull_request_rule(1)]},
+        {"name": "development: checks and pull requests", "target": "branch", "enforcement": "active",
+         "conditions": ref("development"), "bypass_actors": OWNER_BYPASS,
+         "rules": [{"type": "deletion"}, {"type": "non_fast_forward"}, {"type": "required_linear_history"},
+                   pull_request_rule(0),
+                   {"type": "required_status_checks", "parameters": {
+                       "strict_required_status_checks_policy": False,
+                       "required_status_checks": [{"context": "gates"}, {"context": "harness/review"}]}}]},
+    ]
+
+
+AUTO_MERGE_SETTINGS = {"allow_auto_merge": True, "allow_squash_merge": True, "allow_merge_commit": False,
+                       "allow_rebase_merge": False, "delete_branch_on_merge": True}
+
+
+def api(repo, cwd, what, method, endpoint, body=None, fields=()):
+    args = ["gh", "api", "--method", method, "repos/%s/%s" % (repo, endpoint) if endpoint else "repos/" + repo]
+    for key, value in fields:
+        args += ["-f", "%s=%s" % (key, value)]
+    if body is not None:
+        args += ["--input", "-"]
+    return run(args, cwd, what, timeout=120, stdin=json.dumps(body) if body is not None else None)
+
+
+def protect(repo, cwd, result, factory):
+    """Server-side gate for unattended auto-merge. Never fails the scaffold: what could not be done is said in
+    result["protection"]. Auto-merge is switched on only when both rulesets exist and read back as sent."""
+    info = result["protection"] = {"rulesets": "not applied", "auto_merge": "not applied", "factory_account": None,
+                                   "error": None}
+    try:
+        for body in rulesets():
+            api(repo, cwd, "creating the ruleset '%s'" % body["name"], "POST", "rulesets", body)
+        found = json.loads(run(["gh", "api", "repos/%s/rulesets" % repo], cwd, "reading the rulesets back"))
+        names = sorted(r.get("name") for r in found)
+        if names != sorted(b["name"] for b in rulesets()):
+            raise Failed("GitHub lists the rulesets %s, not the two that were sent" % names)
+        info["rulesets"] = "applied"
+        api(repo, cwd, "setting the merge options", "PATCH", "", AUTO_MERGE_SETTINGS)
+        shown = json.loads(run(["gh", "api", "repos/" + repo], cwd, "reading the merge options back"))
+        wrong = [k for k, v in AUTO_MERGE_SETTINGS.items() if shown.get(k) is not v]
+        if wrong:
+            raise Failed("GitHub did not keep these merge options: %s" % ", ".join(wrong))
+        info["auto_merge"] = "applied"
+    except Failed as exc:
+        info["error"] = str(exc)
+    except ValueError as exc:
+        info["error"] = "GitHub's answer could not be read: %s" % exc
+    if factory:
+        try:
+            api(repo, cwd, "giving %s write access" % factory, "PUT", "collaborators/" + factory,
+                fields=[("permission", "push")])
+            info["factory_account"] = "write access invited (never a bypass actor)"
+        except Failed as exc:
+            info["factory_account"] = "not added: %s" % exc
+    result["auto_merge_ready"] = info["rulesets"] == "applied" and info["auto_merge"] == "applied"
+
+
 def matching(pattern):
     def check(value):
         if not pattern.fullmatch(value):
@@ -229,6 +317,8 @@ def main(argv=None):
     parser.add_argument("--dir", default=".", help="the folder to create the project in (default: here)")
     parser.add_argument("--author-name", help="default: git config user.name")
     parser.add_argument("--author-email", help="default: git config user.email")
+    parser.add_argument("--factory-account", type=matching(OWNER),
+                        help="a GitHub login that gets write access (the unattended runs' identity); never a bypass actor")
     parser.add_argument("--headless-profile", action="store_true",
                         help="also set the project up for unattended runs on this machine")
     args = parser.parse_args(argv)
@@ -240,6 +330,7 @@ def main(argv=None):
     stack = json.loads(read(STACKS, args.stack, "stack.json"))
     result = {"ok": False, "stack": args.stack, "repo": None, "repo_url": None, "repo_created": False,
               "path": None, "branches": {"default": "main", "base": "development"}, "gates": {},
+              "protection": None, "auto_merge_ready": False,
               "headless_profile": args.headless_profile, "error": None}
     ours = None  # the folder this run made, to remove again if nothing was published
     try:
@@ -251,6 +342,7 @@ def main(argv=None):
         commit(args, author, ours)
         publish(ours, result)
         result["ok"] = True
+        protect(result["repo"], ours, result, args.factory_account)
     except (Failed, OSError, ValueError) as exc:
         result["error"] = str(exc)
     finally:

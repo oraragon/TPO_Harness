@@ -34,6 +34,28 @@ elif args[:2] == ["label", "list"]:
     print("[]")
 elif args[:2] == ["label", "create"]:
     pass
+elif args[:1] == ["api"] and any(a.startswith("repos/") for a in args):
+    endpoint = [a for a in args if a.startswith("repos/")][0].split("/", 3)
+    path = endpoint[3] if len(endpoint) > 3 else ""
+    method = args[args.index("--method") + 1] if "--method" in args else "GET"
+    body = json.load(sys.stdin) if "--input" in args else None
+    fields = [args[i + 1] for i, a in enumerate(args) if a == "-f"]
+    with open(os.path.join(state, "api.log"), "a") as fh:
+        fh.write(json.dumps({"method": method, "path": path, "body": body, "fields": fields}) + "\\n")
+    rulesets = os.path.join(state, "rulesets.json")
+    settings = os.path.join(state, "settings.json")
+    if path == "rulesets" and method == "POST":
+        if os.environ.get("FAKE_RULESETS_DENIED"):
+            sys.exit("HTTP 403: Upgrade to GitHub Pro or make this repository public to enable this feature.")
+        known = json.load(open(rulesets)) if os.path.exists(rulesets) else []
+        json.dump(known + [{"name": body["name"]}], open(rulesets, "w"))
+    elif path == "rulesets":
+        print(open(rulesets).read() if os.path.exists(rulesets) else "[]")
+    elif path == "" and method == "PATCH":
+        if not os.environ.get("FAKE_SETTINGS_IGNORED"):
+            json.dump(body, open(settings, "w"))
+    elif path == "" and method == "GET":
+        print(open(settings).read() if os.path.exists(settings) else "{}")
 else:
     sys.exit("fake gh: unexpected " + " ".join(args))
 """
@@ -98,6 +120,11 @@ class Case(unittest.TestCase):
     def calls(self, log="gh.log"):
         path = os.path.join(self.state, log)
         return read(path).splitlines() if os.path.exists(path) else []
+
+
+    def api(self):
+        path = os.path.join(self.state, "api.log")
+        return [json.loads(line) for line in read(path).splitlines()] if os.path.exists(path) else []
 
 
 class TestScaffold(Case):
@@ -279,3 +306,94 @@ class TestList(Case):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestProtection(Case):
+    """Rulesets, merge options, the check workflow and the factory account (#13)."""
+
+    def test_both_rulesets_and_the_merge_options_are_applied_and_read_back(self):
+        code, out = self.scaffold()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["protection"]["rulesets"], "applied")
+        self.assertEqual(out["protection"]["auto_merge"], "applied")
+        self.assertTrue(out["auto_merge_ready"])
+        posted = {c["body"]["name"]: c["body"] for c in self.api() if c["method"] == "POST"}
+        self.assertEqual(len(posted), 2)
+        main = next(b for n, b in posted.items() if n.startswith("main"))
+        dev = next(b for n, b in posted.items() if n.startswith("development"))
+        self.assertEqual(main["conditions"]["ref_name"]["include"], ["refs/heads/main"])
+        self.assertEqual(dev["conditions"]["ref_name"]["include"], ["refs/heads/development"])
+        self.assertEqual({r["type"] for r in main["rules"]}, {"deletion", "non_fast_forward", "pull_request"})
+        self.assertEqual(next(r for r in main["rules"] if r["type"] == "pull_request")["parameters"]
+                         ["required_approving_review_count"], 1)
+        self.assertEqual({r["type"] for r in dev["rules"]},
+                         {"deletion", "non_fast_forward", "required_linear_history", "pull_request", "required_status_checks"})
+        checks = next(r for r in dev["rules"] if r["type"] == "required_status_checks")["parameters"]["required_status_checks"]
+        self.assertEqual([c["context"] for c in checks], ["gates", "harness/review"])
+        for body in posted.values():
+            self.assertEqual(body["enforcement"], "active")
+            # the only bypass is the owner's role, and only inside a pull request: never a push
+            self.assertEqual([(a["actor_type"], a["bypass_mode"]) for a in body["bypass_actors"]],
+                             [("RepositoryRole", "pull_request")])
+        patch = next(c for c in self.api() if c["method"] == "PATCH")["body"]
+        self.assertEqual(patch, {"allow_auto_merge": True, "allow_squash_merge": True, "allow_merge_commit": False,
+                                 "allow_rebase_merge": False, "delete_branch_on_merge": True})
+
+    def test_on_a_plan_without_rulesets_the_scaffold_succeeds_and_auto_merge_stays_off(self):
+        code, out = self.scaffold(FAKE_RULESETS_DENIED="1")
+        self.assertEqual(code, 0, out)
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["protection"]["rulesets"], "not applied")
+        self.assertEqual(out["protection"]["auto_merge"], "not applied")
+        self.assertIn("Upgrade to GitHub Pro", out["protection"]["error"])
+        self.assertFalse(out["auto_merge_ready"])
+        self.assertFalse([c for c in self.api() if c["method"] == "PATCH"], "auto-merge must not be switched on")
+
+    def test_settings_that_do_not_read_back_are_not_called_ready(self):
+        code, out = self.scaffold(FAKE_SETTINGS_IGNORED="1")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["protection"]["auto_merge"], "not applied")
+        self.assertIn("did not keep", out["protection"]["error"])
+        self.assertFalse(out["auto_merge_ready"])
+
+    def test_the_factory_account_gets_write_access_and_no_bypass(self):
+        code, out = self.scaffold("--factory-account", "it-factory")
+        self.assertEqual(code, 0, out)
+        put = [c for c in self.api() if c["method"] == "PUT"]
+        self.assertEqual([(c["path"], c["fields"]) for c in put], [("collaborators/it-factory", ["permission=push"])])
+        self.assertNotIn("it-factory", json.dumps([c["body"] for c in self.api() if c["method"] == "POST"]))
+        self.assertIn("never a bypass", out["protection"]["factory_account"])
+
+    def test_without_a_factory_account_nobody_is_added(self):
+        self.scaffold()
+        self.assertFalse([c for c in self.api() if c["method"] == "PUT"])
+
+    def test_a_bad_factory_account_name_is_refused(self):
+        code, out = self.scaffold("--factory-account", "x; rm -rf /")
+        self.assertNotEqual(code, 0)
+
+    def test_the_check_workflow_is_committed_and_runs_the_configured_gates(self):
+        code, out = self.scaffold()
+        self.assertEqual(code, 0, out)
+        workflow = read(self.project, ".github", "workflows", "gates.yml")
+        self.assertIn("name: gates", workflow)
+        self.assertIn("  gates:\n    runs-on:", workflow)          # the job is named `gates`: that is the check's name
+        self.assertIn("branches: [development]", workflow)
+        self.assertIn("actions/setup-node@v4", workflow)
+        self.assertNotIn("{{", workflow)
+        self.assertIn(".github/workflows/gates.yml", self.git("ls-files"))
+        body = workflow.split("python3 - <<'PY'\n")[1].split("\n          PY")[0]
+        code_text = "\n".join(line[10:] for line in body.splitlines())
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, ".harness"))
+            with open(os.path.join(d, ".harness", "config.yaml"), "w") as fh:
+                fh.write("gates:\n  test: echo one  # c\n  lint: \"true\"\nlimits:\n  x: 1\n")
+            done = subprocess.run([sys.executable, "-c", code_text], cwd=d, capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("gate test: echo one", done.stdout)
+            self.assertIn("gate lint: true", done.stdout)
+            with open(os.path.join(d, ".harness", "config.yaml"), "w") as fh:
+                fh.write("gates:\n  test: \"false\"\n")
+            done = subprocess.run([sys.executable, "-c", code_text], cwd=d, capture_output=True, text=True)
+            self.assertEqual(done.returncode, 1)
+            self.assertIn("failed gates: test", done.stderr)

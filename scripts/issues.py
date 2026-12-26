@@ -44,6 +44,7 @@ NEXT_STEP = {
     "limit-minutes": "Read the worktree and the run log, then finish the work yourself or narrow the issue.",
     "gates-red": "A gate still fails in the worktree. Read the run log, fix the cause, and decide whether to run again.",
     "blockers": "A reviewer's blocking findings are still open. Read them in the worktree and decide.",
+    "protected-change": "The run changed a file the gates depend on (guard.protected_paths) or deleted a test, so its gates prove nothing. Review the diff before anything is merged.",
     "guard-denied": "The guard or the permissions refused something the run needed. Decide whether it should be allowed.",
     "exists": "A branch or worktree for this issue already exists. Continue from it or remove it.",
     "error": "The run failed on something unexpected. Read the run log.",
@@ -55,14 +56,37 @@ PLAN_MARKER = "Plan written by /harness:plan"
 # A numbered acceptance criterion at the start of a line, after any list, checkbox, heading, table or bold marks.
 CRITERION = re.compile(r"^[ \t]*(?:(?:[-*+]|\d+[.)]|#+|\|)[ \t]*)?(?:\[[ xX]\][ \t]*)?(?:\*\*|__)?AC(\d+)\b", re.M)
 
+# What a skill is given of an issue's text. Longer text is cut, with a marker, so that a local model's
+# context is not filled by one issue; `--require-ready` refuses it instead, because a run must see all of it.
+MAX_TEXT = 60000
+MAX_TIMELINE_PAGES = 20
+
 QUERY = """
 query($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
     issue(number: $number) {
       number title body state url lastEditedAt
       labels(first: 100) { nodes { name } }
-      comments(last: 100) { nodes { body authorAssociation } }
-      timelineItems(last: 100, itemTypes: [LABELED_EVENT, RENAMED_TITLE_EVENT]) {
+      comments(last: 100) { nodes { body authorAssociation lastEditedAt } }
+      timelineItems(first: 100, itemTypes: [LABELED_EVENT, RENAMED_TITLE_EVENT]) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          __typename
+          ... on LabeledEvent { createdAt label { name } }
+          ... on RenamedTitleEvent { createdAt }
+        }
+      }
+    }
+  }
+}
+"""
+
+TIMELINE_QUERY = """
+query($owner: String!, $repo: String!, $number: Int!, $after: String!) {
+  repository(owner: $owner, name: $repo) {
+    issue(number: $number) {
+      timelineItems(first: 100, after: $after, itemTypes: [LABELED_EVENT, RENAMED_TITLE_EVENT]) {
+        pageInfo { hasNextPage endCursor }
         nodes {
           __typename
           ... on LabeledEvent { createdAt label { name } }
@@ -99,6 +123,24 @@ def fetch(number: int, gh: Callable[[List[str]], str] = run_gh) -> dict:
     issue = ((json.loads(out).get("data") or {}).get("repository") or {}).get("issue")
     if not issue:
         raise GhError("issue #%d was not found" % number)
+    # An issue with more than 100 label and rename events: the label may be on a later page. Without all of
+    # them "when was agent-ready added" would be answered from part of the history.
+    timeline = issue["timelineItems"]
+    for _ in range(MAX_TIMELINE_PAGES):
+        page = timeline.get("pageInfo") or {}
+        if not page.get("hasNextPage"):
+            break
+        more = gh(["api", "graphql", "-f", "query=" + TIMELINE_QUERY, "-F", "owner={owner}",
+                   "-F", "repo={repo}", "-F", "number=%d" % number, "-f", "after=" + page["endCursor"]])
+        nxt = ((((json.loads(more).get("data") or {}).get("repository") or {}).get("issue") or {})
+               .get("timelineItems"))
+        if not nxt:
+            raise GhError("issue #%d: a page of its history could not be read" % number)
+        timeline["nodes"] = timeline["nodes"] + nxt["nodes"]
+        timeline["pageInfo"] = nxt.get("pageInfo") or {}
+    else:
+        raise GhError("issue #%d has too much history to read (more than %d events)"
+                      % (number, 100 * MAX_TIMELINE_PAGES))
     return issue
 
 
@@ -136,6 +178,10 @@ def ready_state(issue: dict) -> str:
     if not labelled:
         return "stale"  # when it was added cannot be shown, so it does not count
     changes = renamed + ([issue["lastEditedAt"]] if issue.get("lastEditedAt") else [])
+    # A plan comment is what the run follows: one edited after the approval is not the plan that was approved.
+    changes += [c["lastEditedAt"] for c in issue["comments"]["nodes"]
+                if c.get("lastEditedAt") and c["authorAssociation"] in TRUSTED
+                and c["body"].lstrip().startswith(PLAN_MARKER)]
     # GitHub timestamps share one UTC format, so they compare as strings.
     return "stale" if any(change > max(labelled) for change in changes) else "yes"
 
@@ -151,18 +197,34 @@ def criteria(body: Optional[str]) -> list:
     return ["AC%d" % n for n in sorted({int(n) for n in CRITERION.findall(body or "")})]
 
 
+def clip(text: Optional[str]) -> tuple:
+    """(text cut to MAX_TEXT characters with a marker, whether it was cut)."""
+    text = text or ""
+    if len(text) <= MAX_TEXT:
+        return text, False
+    return text[:MAX_TEXT] + "\n\n[... cut by the harness: the text is %d characters long, only the first %d are shown ...]" % (
+        len(text), MAX_TEXT), True
+
+
 def read(number: int, skill: str, require_ready: bool = False,
          gh: Callable[[List[str]], str] = run_gh) -> dict:
     issue = fetch(number, gh)
     kind = check_kind(issue, skill)
     ready = ready_state(issue)
+    plan_text = latest_plan(issue)
+    oversized = len(issue["body"] or "") > MAX_TEXT or len(plan_text or "") > MAX_TEXT
+    if require_ready and oversized:
+        raise Refused("issue #%d is too long for an unattended run (more than %d characters in its text or its "
+                      "plan): a run must see all of it. A person must split it" % (number, MAX_TEXT))
     if require_ready and ready != "yes":
         why = ("its text changed after %s was added; a person must remove and add the label again" % READY
                if ready == "stale" else "it is not labelled %s" % READY)
         raise Refused("issue #%d is not ready for unattended work: %s" % (number, why))
+    body, body_cut = clip(issue["body"])
+    plan, plan_cut = clip(plan_text) if plan_text is not None else (None, False)
     return {"number": issue["number"], "url": issue["url"], "state": issue["state"], "kind": kind,
-            "agent_ready": ready, "title": issue["title"], "body": issue["body"],
-            "plan": latest_plan(issue), "criteria": criteria(issue["body"])}
+            "agent_ready": ready, "title": issue["title"], "body": body,
+            "plan": plan, "criteria": criteria(issue["body"]), "truncated": body_cut or plan_cut}
 
 
 def list_issues(skill: str, gh: Callable[[List[str]], str] = run_gh) -> list:
